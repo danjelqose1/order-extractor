@@ -393,6 +393,33 @@ def test_danko_all_digits_and_fractional_rules_are_unchanged(api):
     assert [r["area"] for r in rounded["rows"]]==[r["final_area_m2"] for r in order["rows"]]
 
 
+def test_existing_processing_job_rebuilds_old_area_for_preview_and_new_pdf(api):
+    module, client, _, call, headers = api
+    order = approve(call, call("create_manual_order_draft", draft(rows=[
+        dict(width_mm=512, height_mm=1223, quantity=2, glass_type="4F", area_override_m2=0.63),
+    ])))
+    prepared = process(call, order)
+    job_id = prepared["processing_job_id"]
+    with module.db_module.get_session() as session:
+        job = session.get(module.db_module.WorkflowJob, job_id)
+        cached = json.loads(job.result_json)
+        cached["preview"]["meta"].pop("totalAreaValue")
+        cached["preview"]["groups"][0]["areaValue"] = 0.63
+        cached["preview"]["text"] = cached["preview"]["text"].replace("1,252 m²", "0,630 m²")
+        job.result_json = json.dumps(cached)
+
+    refreshed = call("get_processing_job", {"processing_job_id": job_id})
+    assert refreshed["version"] == prepared["version"]
+    assert refreshed["groups"][0]["areaValue"] == 1.252352
+    assert refreshed["original_rows"][0]["final_area_m2"] == 0.63
+    artifact = call("generate_processing_sheet", dict(
+        processing_job_id=job_id, expected_version=prepared["version"], idempotency_key="new-area",
+    ))["artifacts"][0]
+    response = client.get(artifact["download_path"], headers=headers)
+    with fitz.open(stream=response.content, filetype="pdf") as pdf:
+        assert "Total area: 1,252 m²" in " ".join(page.get_text() for page in pdf)
+
+
 def test_generation_limits_and_rate_limits_preserve_order(api, monkeypatch):
     module, _, _, call, _ = api
     order=approve(call,call("create_manual_order_draft",draft()))

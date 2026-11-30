@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from decimal import Decimal
 import importlib
 import json
 import ast
@@ -104,8 +105,7 @@ def test_eldi_grouped_sheet_uses_original_compact_layout_without_positions():
     assert "POS" not in text and " / Pos " not in text and "Qty " not in text
     assert "41 x 182.5" in text and "x 3" in text and "88 x 194" in text and "x 4" in text
     assert "tr + 16 + termik + gas" in text and "4 mm satin + 16 + termik + gas" in text
-    assert sum(float(value) for value in re.findall(r"([\d.]+) m²", text)) == pytest.approx(
-        sum(row["final_area_m2"] for row in order["rows"]), abs=0.003)
+    assert sum(Decimal(value) for value in re.findall(r"([\d.]+) m²", text)) == Decimal("67.329")
     labels = fitz.open(stream=build_manual_labels_pdf(order, group_dimensions=True), filetype="pdf")
     assert len(labels) == 56
     for page, position in zip(labels, [1, 2, 9]):

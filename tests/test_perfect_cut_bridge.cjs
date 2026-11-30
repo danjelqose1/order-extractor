@@ -178,14 +178,13 @@ test('remove and clear are isolated; source area and Labels are unchanged',()=>{
   let job=bridge.add(bridge.emptyJob(),sections[0].rows); job.rows.splice(0,1); job=bridge.emptyJob();
   assert.equal(job.rows.length,0); assert.equal(JSON.stringify({processing,labels}),before);
 });
-test('existing Processing and Labels match pre-feature transformations',()=>{
-  // Golden fixture values exercise grouped and ungrouped, original positions, source areas and labels.
+test('Processing area follows Danko dimensions and Labels keep their position mapping',()=>{
   for(const grouped of [true,false]) for(const merge of [true,false]){
     const {processing,ctx}=prepare([clone(fixture)],{groupDimensions:grouped,mergeAcrossOrders:merge,rounded:true});
     assert.equal(processing.preview.meta.rows,8);
     const lines=processing.preview.groups[0].lines;
     assert.equal(lines.reduce((n,l)=>n+l.qty,0),22);
-    assert.equal(processing.preview.groups[0].areaValue,10.08);
+    assert.equal(processing.preview.groups[0].areaValue,10.0013);
     const labels=lines.flatMap(l=>ctx.buildProcessingLabelRows(l));
     assert.equal(labels.length,22); assert.equal(labels[0].position,'1'); assert.equal(labels.at(-1).position,'8');
     assert.equal(labels[0].dimension,'315 × 790'); assert.equal(labels.at(-1).dimension,'575 × 530');

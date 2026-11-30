@@ -221,9 +221,15 @@ class PlatformService:
                 raise WorkflowError("ORDER_CHANGED", "Source order changed after the job was created. Review it before generating documents.")
         return job
 
-    def _job_view(self, job):
+    def _prepared_job(self, job, snapshot):
         result = json.loads(job.result_json)
+        if "totalAreaValue" not in result["preview"].get("meta", {}):
+            return run_workflow("preview", order=snapshot, rounded=job.rounded, grouped=job.grouped)
+        return result
+
+    def _job_view(self, job):
         snapshot = json.loads(job.snapshot_json)
+        result = self._prepared_job(job, snapshot)
         warnings = self._view(job.order_ref, snapshot)["warnings"]
         if job.rounded:
             warnings += [f"Row {i+1}: fractional dimensions are unchanged by the established Danko rule."
@@ -256,7 +262,7 @@ class PlatformService:
         # Quantity is never reduced: reject expensive label jobs as a whole.
         if kind == "labels_pdf" and sum(r["quantity"] for r in snapshot["rows"]) > int(os.getenv("ORDER_EXTRACTOR_MCP_MAX_LABELS", "2000")):
             raise WorkflowError("GENERATION_LIMIT", "This job exceeds the configured label limit. No quantities or orders were changed.")
-        result = json.loads(job.result_json)
+        result = self._prepared_job(job, snapshot)
         if snapshot.get("manual_format") == "client_positions_red_index":
             # This factory format has its own existing Python layout, including red indexes.
             content = self._manual_document(snapshot, result["rows"], kind)

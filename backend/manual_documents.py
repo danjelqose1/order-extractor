@@ -12,6 +12,8 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
+from production_area import production_area_m2, round_production_area
+
 
 MANUAL_PROCESSING_PAGE_SIZE = (100 * mm, 210 * mm)
 MANUAL_LABEL_PAGE_SIZE = (100 * mm, 40 * mm)
@@ -254,27 +256,9 @@ def _format_cm(value: Any) -> str:
     return f"{number:.1f}".rstrip("0").rstrip(".")
 
 
-def _row_final_area_m2(row: Dict[str, Any]) -> float:
-    for key in ("final_area_m2", "area_override_m2"):
-        value = row.get(key)
-        if value is None or str(value).strip() == "":
-            continue
-        try:
-            return max(0.0, float(value))
-        except (TypeError, ValueError):
-            continue
-    try:
-        width_mm = float(row.get("width_mm") or 0)
-        height_mm = float(row.get("height_mm") or 0)
-        quantity = max(1, int(row.get("quantity") or 1))
-    except (TypeError, ValueError):
-        return 0.0
-    return max(0.0, width_mm * height_mm * quantity / 1_000_000)
-
-
 def _format_area_m2(rows: Iterable[Dict[str, Any]]) -> str:
-    total = sum(_row_final_area_m2(row) for row in rows)
-    return f"{total:.3f} m²"
+    total = sum(production_area_m2(row.get("width_mm"), row.get("height_mm"), row.get("quantity")) for row in rows)
+    return f"{round_production_area(total):.3f} m²"
 
 
 def _draw_fitted_text(
@@ -718,7 +702,6 @@ def _build_grouped_manual_processing_pdf(order: Dict[str, Any], config: Dict[str
                 _pdf_text(row.get("glass_type") or row.get("type"), "Unspecified glass")
                 for row in members
             )),
-            "final_area_m2": sum(_row_final_area_m2(row) for row in members),
         })
     return _build_red_index_processing_pdf({**order, "rows": prepared}, config, hide_position=True)
 

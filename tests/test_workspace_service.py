@@ -793,18 +793,19 @@ def test_workspace_queue_exposes_deterministic_attention_and_blocker_severity(tm
 def test_workspace_batch_plan_previews_materials_without_mutating_orders(tmp_path, monkeypatch):
     db, service = _load_modules(tmp_path, monkeypatch)
     first_id = _insert_order(db, rows=[_row(order_number="R-26-0042", dimension="500x600")])
-    second_id = _insert_order(db, rows=[_row(order_number="R-26-0043", dimension="700x800", area=1.12)])
+    second_id = _insert_order(db, rows=[_row(order_number="R-26-0043", dimension="700x800", area=0.56)])
     before = {order_id: db.get_order_with_extraction(order_id) for order_id in (first_id, second_id)}
 
     plan = service.build_workspace_batch_plan([str(first_id), str(second_id)], requested_by="test")
 
-    assert plan["status"] == "ready"
+    assert plan["status"] == "ready_with_advisories"
     assert plan["can_confirm"] is True
     assert plan["confirmation_required"] is True
     assert plan["keep_order_boundaries"] is True
     assert plan["summary"]["order_count"] == 2
     assert plan["summary"]["total_pieces"] == 4
     assert plan["summary"]["total_area_m2"] == 1.72
+    assert plan["orders"][1]["area_m2"] == 1.12
     assert plan["summary"]["compatibility"] == "exact_profile"
     assert plan["materials"]["spacer_m"] == 10.4
     assert plan["materials"]["spacer_by_width_m"] == {"16 mm": 10.4}

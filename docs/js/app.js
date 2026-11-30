@@ -6536,44 +6536,10 @@ function updateSpacerProcessingUI(){
 }
 
 function rebuildProcessingRows(){
-  const combined = [];
-  appState.processing.cart.forEach(entry => {
-    entry.rows.forEach(row => {
-      const clone = { ...row };
-      clone.rawDimension = deriveRawDimension(clone);
-      combined.push(clone);
-    });
-  });
-  appState.processing.rows = combined.map(row => {
-    const clone = { ...row };
-    clone.rawDimension = deriveRawDimension(clone);
-    const widthNumeric = Number.isFinite(clone.width) ? Number(clone.width) : null;
-    const heightNumeric = Number.isFinite(clone.height) ? Number(clone.height) : null;
-    const pdfArea = toNumericArea(clone.areaDisplay ?? clone.areaRaw ?? clone.area ?? clone.area_m2 ?? clone.areaM2 ?? null);
-    const fallbackArea = (widthNumeric != null && heightNumeric != null)
-      ? Number(((widthNumeric * heightNumeric) / 1_000_000).toFixed(3))
-      : (Number.isFinite(clone.area) ? Number(clone.area) : null);
-    const resolvedArea = pdfArea != null ? pdfArea : fallbackArea;
-    const areaDisplay = clone.areaDisplay != null
-      ? String(clone.areaDisplay)
-      : (clone.areaRaw != null ? String(clone.areaRaw) : (resolvedArea != null ? resolvedArea.toFixed(3) : null));
-    clone.__original = {
-      width: widthNumeric,
-      height: heightNumeric,
-      widthDisplay: clone.widthDisplay != null ? String(clone.widthDisplay) : (widthNumeric != null ? String(widthNumeric) : null),
-      heightDisplay: clone.heightDisplay != null ? String(clone.heightDisplay) : (heightNumeric != null ? String(heightNumeric) : null),
-      area: resolvedArea,
-      pdfAreaValue: pdfArea,
-      areaDisplay,
-      dimension: clone.rawDimension,
-    };
-    clone.area = resolvedArea != null ? resolvedArea : 0;
-    clone.areaDisplay = areaDisplay;
-    if (!clone.areaSource && pdfArea != null){
-      clone.areaSource = "pdf";
-    }
-    return clone;
-  });
+  appState.processing.rows = appState.processing.cart.flatMap(entry => entry.rows.map(row => ({
+    ...row,
+    rawDimension: deriveRawDimension(row),
+  })));
   applyProcessingRoundingToRows();
   const validKeys = new Set(appState.processing.rows.map(row => (row.composition_raw || "").trim() || "(Header not set)"));
   Object.keys(appState.processing.headerOverrides).forEach(key => {
@@ -6600,46 +6566,6 @@ function formatProcessingMeta(meta){
   const clientPart = meta.clientLabel || "—";
   return `Mother Sheet – Client: ${clientPart} | Orders: ${ordersPart} | Date: ${dateStr}${meta.dimensionUnit === "cm" ? " | Dimensions: cm" : ""}`;
 }
-
-function buildDankoDisplay(width, height, displayW, displayH, rounded){
-  const baseWidth = Number.isFinite(width) ? width : null;
-  const baseHeight = Number.isFinite(height) ? height : null;
-  if (!rounded || rounded.changed !== true){
-    return {
-      widthValue: baseWidth,
-      heightValue: baseHeight,
-      widthDisplay: displayW,
-      heightDisplay: displayH,
-      text: displayW && displayH ? `${displayW} × ${displayH}` : `${displayW || baseWidth || "?"} × ${displayH || baseHeight || "?"}`,
-      tooltip: null,
-      changed: false,
-      area: baseWidth != null && baseHeight != null ? (baseWidth * baseHeight) / 1_000_000 : null,
-    };
-  }
-  const widthRounded = rounded.w;
-  const heightRounded = rounded.h;
-  const text = `${widthRounded} × ${heightRounded}`;
-  const tooltip = rounded.original ? `Rounded from ${rounded.original.replace(/x/g, "×")}` : null;
-  const area = Number.isFinite(widthRounded) && Number.isFinite(heightRounded)
-    ? (widthRounded * heightRounded) / 1_000_000
-    : (baseWidth != null && baseHeight != null ? (baseWidth * baseHeight) / 1_000_000 : null);
-  return {
-    widthValue: widthRounded,
-    heightValue: heightRounded,
-    widthDisplay: String(widthRounded),
-    heightDisplay: String(heightRounded),
-    text,
-    tooltip,
-    changed: true,
-    area,
-  };
-}
-
-
-
-
-
-
 
 function recalcProcessingPreview(){
   const rows = Array.isArray(appState.processing.rows) ? appState.processing.rows : [];
@@ -6871,6 +6797,11 @@ function renderMotherSheetHTML(preview){
   metaLine.className = "meta-line ms-title";
   metaLine.textContent = formatProcessingMeta(data.meta || {});
   root.appendChild(metaLine);
+  if (data.meta?.totalAreaText){
+    const total = document.createElement("div");
+    total.textContent = data.meta.totalAreaText;
+    root.appendChild(total);
+  }
 
   const groups = Array.isArray(data.groups) ? data.groups : [];
   const decimalSeparator = data.meta?.decimalSeparator || appState.processing.options.decimalSeparator || "comma";
@@ -6986,6 +6917,7 @@ function addOrderToProcessing(order){
 
 function removeOrderFromProcessing(orderId){
   const key = String(orderId);
+  if (!appState.processing.cart.some(entry => String(entry.id) === key)) return;
   appState.processing.cart = appState.processing.cart.filter(entry => String(entry.id) !== key);
   rebuildProcessingRows();
   updateProcessingUI();
@@ -11527,6 +11459,7 @@ async function deleteOrder(id){
     const text = await res.text();
     throw new Error(text || ("HTTP " + res.status));
   }
+  invalidatePreparedOrder(id);
 }
 
 async function downloadOrderCsv(id){
@@ -14727,34 +14660,11 @@ async function refreshWorkspaceAfterAction(){
   analysisState.allOrdersDirty = true;
 }
 
-function getWorkspaceOrderRows(order){
-  return Array.isArray(order?.rows) ? order.rows : [];
-}
-
-function summarizeWorkspaceOrders(orders){
-  const glassTypes = new Set();
-  let totalPieces = 0;
-  let totalArea = 0;
-  (orders || []).forEach(order => {
-    const rows = getWorkspaceOrderRows(order);
-    if (!rows.length){
-      totalPieces += Number(order?.total_pieces || order?.units || 0) || 0;
-      totalArea += Number(order?.total_area_m2 || order?.total_area || order?.area_total || 0) || 0;
-      return;
-    }
-    rows.forEach(row => {
-      const qty = Number(row.quantity ?? row.qty ?? 0);
-      totalPieces += Number.isFinite(qty) && qty > 0 ? qty : 1;
-      const area = Number(String(row.area ?? row.area_m2 ?? row.areaM2 ?? 0).replace(",", "."));
-      if (Number.isFinite(area)) totalArea += area;
-      const type = String(row.type || row.composition_display || row.composition_raw || row.glass_type || row.glassType || "").trim();
-      if (type) glassTypes.add(type);
-    });
-  });
+function summarizeWorkspaceProcessing(preview){
   return {
-    total_pieces: totalPieces,
-    total_area_m2: Number(totalArea.toFixed(3)),
-    glass_type_count: glassTypes.size,
+    total_pieces: preview.groups.flatMap(group => group.lines).reduce((sum, line) => sum + Number(line.qty), 0),
+    total_area_m2: roundProductionArea(preview.meta.totalAreaValue ?? 0),
+    glass_type_count: preview.groups.length,
   };
 }
 
@@ -14960,7 +14870,7 @@ async function processValidatedOrdersViaExistingModules(orders, mode = "combined
     steps.push(orders.length > 1 ? "Exported combined Labels PDF" : "Exported Labels PDF");
 
     const clients = Array.from(new Set(orders.map(order => getClientName(order, "")).filter(Boolean)));
-    const summary = summarizeWorkspaceOrders(orders);
+    const summary = summarizeWorkspaceProcessing(processingStateSnapshot.preview);
     const workspaceJobId = `workspace-job-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const generatedAt = new Date().toISOString();
     const workspaceJob = rememberWorkspaceProcessingJob({
@@ -16834,6 +16744,7 @@ async function updateOrderStatusRequest(orderId, status, note){
     throw new Error(text || (`HTTP ${res.status}`));
   }
   const payload = await res.json();
+  if (!canProcessingStatus(status)) invalidatePreparedOrder(orderId);
   return payload?.order || payload;
 }
 

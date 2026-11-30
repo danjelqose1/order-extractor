@@ -4,6 +4,7 @@ import base64
 import ast
 import json
 import re
+import subprocess
 import sys
 from copy import deepcopy
 from io import BytesIO
@@ -53,6 +54,41 @@ def image():
     output = BytesIO()
     Image.new("RGB", (100, 100), "white").save(output, format="PNG")
     return "data:image/png;base64," + base64.b64encode(output.getvalue()).decode()
+
+
+def test_production_order_totals_agree_in_preview_and_both_pdf_exports():
+    from services.workflow_engine import run_workflow
+
+    root = Path(__file__).resolve().parents[1]
+    prepared = subprocess.run(
+        ["node", "-e", """
+            const fs = require('node:fs');
+            const vm = require('node:vm');
+            const context = {DIMENSION_TOLERANCE_MM:1, UNKNOWN_CLIENT_LABEL:'(Unknown Client)'};
+            context.window = context;
+            vm.createContext(context);
+            vm.runInContext(fs.readFileSync('docs/js/platform-workflows.js', 'utf8'), context);
+            const orders = require('./tests/fixtures/mother_sheet_orders.json');
+            const rows = orders.flatMap(order => context.convertOrderToProcessingEntry(order).rows);
+            const options = {groupDimensions:true, mergeAcrossOrders:true, decimalSeparator:'dot'};
+            const preview = context.generateMotherSheet(rows, options);
+            const {source} = require('./docs/js/production-sheet.js').capture({rows, options, preview});
+            process.stdout.write(JSON.stringify({source, preview}));
+        """],
+        cwd=root, check=True, capture_output=True, text=True, timeout=10,
+    )
+    data = json.loads(prepared.stdout)
+    src = SheetSource.model_validate(data["source"])
+    print_ready = render_sheet(SheetRequest(source=src))
+    direct_export = run_workflow("processing_pdf", preview=data["preview"])
+    assert (src.row_count, src.piece_count) == (22, 50)
+    assert print_ready["copies"] == 2
+    for result, copies in [(print_ready, 2), (direct_export, 1)]:
+        with doc(result) as pdf:
+            text = normalized(" ".join(page.get_text() for page in pdf))
+        for label in ("35.054 m²", "1.893 m²", "Total area: 36.947 m²"):
+            assert label in normalized(src.text)
+            assert text.count(label) == copies
 
 
 def test_small_sheet_is_two_independent_copies_on_one_cuttable_a4():

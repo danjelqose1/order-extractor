@@ -6,6 +6,7 @@ const path = require('node:path');
 const http = require('node:http');
 const {spawn} = require('node:child_process');
 const fixture = require('./fixtures/perfect_cut_order.json');
+const productionOrders = require('./fixtures/mother_sheet_orders.json');
 const voiceQA = require('./production_sheet_voice_browser.cjs');
 const manualFixture = {
   id:19, order_number:'MANUAL-19', client_name:'Sample', order_date:'2026-11-23',
@@ -377,6 +378,66 @@ async function run(engine,name,base){
       processing:appState.processing, rows:manualOrdersState.rows, status:document.getElementById('manualOrderStatus').value,
     })),manualBefore);
     await page.locator('#productionSheetClose').click();
+
+    await page.locator('[data-tab="processing"]').click();
+    await page.evaluate(orders=>{
+      clearProcessing();
+      appState.processing.options.decimalSeparator='dot';
+      appState.processing.options.autoDanko=false;
+      appState.processing.rounding.manualApplied=false;
+      orders.forEach(addOrderToProcessing);
+      groupProcessingDimensions();
+    },productionOrders);
+    await page.locator('#processingWysiwygToggle').check();
+    const totals=['35.054 m²','1.893 m²','Total area: 36.947 m²'];
+    for(const total of totals) assert((await page.locator('#motherSheet').innerText()).includes(total));
+    await page.locator('#productionSheetOpen').click();
+    await page.waitForFunction(()=>!document.getElementById('productionSheetPrint').disabled);
+    assert.match(await page.locator('#productionSheetCounts').innerText(),/22 rows · 50 pieces/);
+    const regressionDownload=page.waitForEvent('download');
+    await page.locator('#productionSheetSave').click();
+    const downloadedPdf=fs.readFileSync(await (await regressionDownload).path(),'base64');
+    const rendered=await page.evaluate(async encoded=>{
+      const lib=await ensurePdfJs();
+      const pdf=await lib.getDocument({data:Uint8Array.from(atob(encoded),char=>char.charCodeAt(0)),
+        useWorkerFetch:false,disableFontFace:true,useSystemFonts:false}).promise;
+      async function raster(pdfPage, scale){
+        const viewport=pdfPage.getViewport({scale});
+        const canvas=document.createElement('canvas');
+        canvas.width=Math.ceil(viewport.width); canvas.height=Math.ceil(viewport.height);
+        await pdfPage.render({canvasContext:canvas.getContext('2d'),viewport,background:'white'}).promise;
+        return canvas.toDataURL('image/png');
+      }
+      const printable=[];
+      const text=[];
+      for(let i=1;i<=pdf.numPages;i++){
+        const pdfPage=await pdf.getPage(i);
+        text.push((await pdfPage.getTextContent()).items.map(item=>item.str).join(' '));
+        printable.push(await raster(pdfPage,2.5));
+      }
+      const currentPreview=document.querySelector('#productionSheetPages canvas').toDataURL('image/png');
+      const previewMatches=currentPreview===await raster(await pdf.getPage(1),1.8);
+      await pdf.destroy();
+      return {text:text.join(' ').replace(/\s+/g,' '),printable,previewMatches};
+    },downloadedPdf);
+    for(const total of totals) assert.equal(rendered.text.split(total).length-1,2);
+    assert(rendered.previewMatches,'the preview displays the saved PDF');
+    const regressionPopup=page.waitForEvent('popup');
+    await page.locator('#productionSheetPrint').click();
+    const printed=await regressionPopup;
+    await printed.waitForFunction(()=>document.documentElement.dataset.printCalled==='yes');
+    assert.deepEqual(await printed.locator('img').evaluateAll(images=>images.map(image=>image.src)),rendered.printable);
+    await printed.close();
+    await page.locator('#productionSheetClose').click();
+    const edited=structuredClone(productionOrders[2]);
+    const position=edited.rows.find(row=>row.quantity===2);
+    position.dimension='600x1000';
+    position.quantity=3;
+    await page.evaluate(order=>addOrderToProcessing(order),edited);
+    assert.match(await page.locator('#motherSheet').innerText(),/Total area: 37\.495 m²/);
+    await page.locator(`[data-remove-processing="${edited.id}"]`).click();
+    assert.match(await page.locator('#motherSheet').innerText(),/Total area: 25\.818 m²/);
+
     assert.equal(errors.length,0,errors.join('\n'));
     console.log(`${name}: Processing and manual-order previews, PDF, Print, AI formatting, cancellation, failure recovery, stale source, large jobs, reset and responsive themes passed`);
   }finally{await browser.close();}

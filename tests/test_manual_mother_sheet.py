@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
-from manual_mother_sheet import build_manual_mother_sheet_pdf
+from manual_mother_sheet import build_manual_mother_sheet_pdf, build_manual_production_source
 
 
 def sample_order():
@@ -29,15 +29,16 @@ def sample_order():
     return order
 
 
-def test_mother_sheet_matches_reference_without_mutating_or_rounding():
+def test_manual_mother_sheet_keeps_reference_layout_and_uses_production_area():
     order = sample_order()
     before = deepcopy(order)
     pdf = fitz.open(stream=build_manual_mother_sheet_pdf(order), filetype="pdf")
     text = " ".join(pdf[0].get_text().split())
     assert "Mother Sheet – Client: REZARTI LUIS DURRES" in text
     assert "Order: R-26-1049 | Date: 20/11/2026 | Dimensions: cm" in text
-    assert "2 VETRI 33.1F + 22 + 4LOWE (32MM) — Area: 5,520 m²" in text
-    assert "4F — Area: 1,234 m²" in text
+    expected_headers = ["2 VETRI 33.1F + 22 + 4LOWE (32MM) — Area: 1,820 m²", "4F — Area: 1,308 m²"]
+    assert build_manual_production_source(order)["glass_headers"] == expected_headers
+    assert all(heading in text for heading in expected_headers)
     assert text.count("[Order R-26-1049 — REZARTI LUIS DURRES]") == 2
     lines = ["1 – 31,0 × 144,8 × 2", "7 – 31,0 × 148,8 × 2", "A-3 – 31,0125 × 140,55 × 3"]
     assert all(line in text for line in lines)
@@ -144,7 +145,7 @@ def test_two_complete_identical_copies_fit_in_separate_halves(layout, row_count)
     if row_count == 12:
         assert "1 (P-12) – 31,0 × 144,8 × 2" in texts[0]
         assert "12 – 31,0 × 144,8 × 2" in texts[0]
-        assert "Area: 30,240 m²" in texts[0]
+        assert "Area: 10,773 m²" in texts[0]
     elif row_count == 19:
         for row in order["rows"]:
             width, height, quantity = (
@@ -154,8 +155,8 @@ def test_two_complete_identical_copies_fit_in_separate_halves(layout, row_count)
             position = "1 (P-12)" if index == 1 else str(index)
             assert f"{position} – {width} × {height} × {quantity}" in texts[0]
     else:
-        assert "Area: 5,520 m²" in texts[0]
-        assert "4F" in texts[0] and "Area: 1,234 m²" in texts[0]
+        assert "Area: 1,820 m²" in texts[0]
+        assert "4F" in texts[0] and "Area: 1,308 m²" in texts[0]
         assert "A-3 – 31,0125 × 140,55 × 3" in texts[0]
     # Every text span is fully inside one half, with readable type.
     for block in page.get_text("dict")["blocks"]:

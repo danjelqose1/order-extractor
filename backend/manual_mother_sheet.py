@@ -13,6 +13,8 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
+from production_area import production_area_m2, round_production_area
+
 
 def _dimension_cm(value):
     # Decimal avoids rounding fractional millimetres or introducing float noise.
@@ -22,6 +24,11 @@ def _dimension_cm(value):
     if "." not in text:
         text += ".0"
     return text.replace(".", ",")
+
+
+def _area_text(rows):
+    area = sum(production_area_m2(row["width_mm"], row["height_mm"], row["quantity"]) for row in rows)
+    return format(round_production_area(area), ".3f").replace(".", ",")
 
 
 def build_manual_production_source(order):
@@ -43,9 +50,7 @@ def build_manual_production_source(order):
 
     piece_count = 0
     for glass, members in groups.items():
-        area = sum((Decimal(str(row["final_area_m2"])) for row in members), Decimal(0))
-        area_text = format(area, ".3f").replace(".", ",")
-        heading = f"{glass} — Area: {area_text} m²"
+        heading = f"{glass} — Area: {_area_text(members)} m²"
         glass_headers.append(heading)
         lines.append(heading)
         last_section = None
@@ -173,9 +178,7 @@ def _build_single_copy(order, page_size=A4, compact_scale=None, *, column_header
     for glass, members in groups.items():
         if len(story) > 1:
             story.append(Spacer(1, (6 * compact_scale if compact else 10) * mm))
-        # Use saved final areas, including overrides, rather than recomputing geometry.
-        area = sum((Decimal(str(row["final_area_m2"])) for row in members), Decimal(0))
-        area_text = format(area, ".3f").replace(".", ",")
+        area_text = _area_text(members)
         glass_heading = escape(f"{glass} — Area: {area_text} m²")
         if column_header:
             glass_heading = f"{escape(glass)}<br/>Area: {area_text} m²"

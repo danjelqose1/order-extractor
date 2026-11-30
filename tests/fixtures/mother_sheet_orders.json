@@ -1,0 +1,71 @@
+[
+  {
+    "order_number": "R-26-0897",
+    "id": 843,
+    "source": "telegram",
+    "rows": [
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "477x1042", "position": "1-1", "quantity": 1, "area": 0.5},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "477x1042", "position": "1-2", "quantity": 1, "area": 0.5},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "658x1848", "position": "2-1", "quantity": 1, "area": 1.22},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "608x1758", "position": "3-1", "quantity": 1, "area": 1.07},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "464x1222", "position": "4-1", "quantity": 1, "area": 0.57},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "464x1222", "position": "4-2", "quantity": 1, "area": 0.57},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "464x1222", "position": "4-3", "quantity": 1, "area": 0.57},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "472x1195", "position": "6-2", "quantity": 1, "area": 0.56},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "472x1195", "position": "6-3", "quantity": 1, "area": 0.56},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "602x512", "position": "7-1", "quantity": 1, "area": 0.31},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "472x2230", "position": "8-1", "quantity": 1, "area": 1.05},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "472x2230", "position": "8-2", "quantity": 1, "area": 1.05},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "472x1232", "position": "9-1", "quantity": 1, "area": 0.58},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "472x1232", "position": "9-2", "quantity": 1, "area": 0.58},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "457x1202", "position": "10-1", "quantity": 1, "area": 0.55},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "457x1202", "position": "10-2", "quantity": 1, "area": 0.55},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "408x2486", "position": "11-1", "quantity": 1, "area": 1.01},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "408x2486", "position": "11-2", "quantity": 1, "area": 1.01},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "472x1232", "position": "12-1", "quantity": 1, "area": 0.58},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "472x1232", "position": "12-2", "quantity": 1, "area": 0.58},
+      {"type": "2 VETRI 33.1SANT +18+ 4LOWE (28MM)", "dimension": "1121x364", "position": "5-1", "quantity": 1, "area": 0.41},
+      {"type": "2 VETRI 33.1SANT +18+ 4LOWE (28MM)", "dimension": "452x1175", "position": "5-2", "quantity": 1, "area": 0.53},
+      {"type": "2 VETRI 33.1SANT +18+ 4LOWE (28MM)", "dimension": "452x1175", "position": "5-3", "quantity": 1, "area": 0.53},
+      {"type": "2 VETRI 33.1SANT +18+ 4LOWE (28MM)", "dimension": "1161x364", "position": "6-1", "quantity": 1, "area": 0.42}
+    ]
+  },
+  {
+    "order_number": "26-1045",
+    "id": 844,
+    "source": "telegram",
+    "rows": [
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "625x1342", "position": "1-1", "quantity": 1, "area": 0.84},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "625x1342", "position": "1-2", "quantity": 1, "area": 0.84},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "625x1342", "position": "1-3", "quantity": 1, "area": 0.84},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "625x1342", "position": "1-4", "quantity": 1, "area": 0.84},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "627x1302", "position": "2-1", "quantity": 1, "area": 0.82},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "627x1302", "position": "2-2", "quantity": 1, "area": 0.82},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "627x1302", "position": "2-3", "quantity": 1, "area": 0.82},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "627x1302", "position": "2-4", "quantity": 1, "area": 0.82},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "625x1332", "position": "3-1", "quantity": 1, "area": 0.83},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "625x1332", "position": "3-2", "quantity": 1, "area": 0.83},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "625x1332", "position": "3-3", "quantity": 1, "area": 0.83},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "625x1332", "position": "3-4", "quantity": 1, "area": 0.83}
+    ]
+  },
+  {
+    "order_number": "26-1126",
+    "id": 848,
+    "source": "telegram",
+    "rows": [
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "510x2238", "position": "1-1/A1", "quantity": 1, "area": 1.14},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "510x2238", "position": "1-2/A1", "quantity": 1, "area": 1.14},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "507x1218", "position": "2-1/A2", "quantity": 1, "area": 0.62},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "507x1218", "position": "2-2/A2", "quantity": 1, "area": 0.62},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "522x1228", "position": "3-1/B1", "quantity": 1, "area": 0.64},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "522x1228", "position": "3-2/B1", "quantity": 1, "area": 0.64},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "520x2238", "position": "4-1/B2", "quantity": 1, "area": 1.16},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "520x2238", "position": "4-2/B2", "quantity": 1, "area": 1.16},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "512x1223", "position": "5-1", "quantity": 2, "area": 0.63},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "512x1223", "position": "5-2", "quantity": 2, "area": 0.63},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "612x1223", "position": "6-1", "quantity": 1, "area": 0.75},
+      {"type": "2 VETRI 33.1F +18+ 4LOWE (28MM)", "dimension": "612x1223", "position": "6-2", "quantity": 1, "area": 0.75}
+    ]
+  }
+]

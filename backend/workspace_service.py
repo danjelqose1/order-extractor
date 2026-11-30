@@ -6,6 +6,7 @@ import re
 import time
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -26,6 +27,7 @@ from db import (
     record_workspace_action,
     update_order_status,
 )
+from production_area import production_area_m2, round_production_area
 from utils_text import clean_dimension, parse_declared_totals
 from validators import validate_rows
 from time_utils import utc_isoformat
@@ -71,25 +73,30 @@ def _client_name(order: Dict[str, Any]) -> str:
     return str(order.get("client_name") or order.get("clientName") or order.get("client") or order.get("client_hint") or "").strip()
 
 
+def _row_production_area(row: Dict[str, Any]) -> Decimal:
+    _, dims = clean_dimension(row.get("dimension") or "")
+    if not dims:
+        return Decimal(0)
+    width, height = dims
+    return production_area_m2(width, height, row.get("quantity"))
+
+
 def _summarize_rows(rows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     total_pieces = 0
-    total_area = 0.0
+    total_area = Decimal(0)
     glass_types = set()
-    for row in rows or []:
+    for row in rows:
         try:
             total_pieces += int(row.get("quantity") or 0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             pass
-        try:
-            total_area += float(row.get("area") or 0.0)
-        except Exception:
-            pass
+        total_area += _row_production_area(row)
         glass_type = str(row.get("type") or "").strip()
         if glass_type:
             glass_types.add(glass_type)
     return {
         "total_pieces": total_pieces,
-        "total_area_m2": round(total_area, 3),
+        "total_area_m2": float(round_production_area(total_area)),
         "glass_type_count": len(glass_types),
         "line_count": len(rows or []),
     }
@@ -508,8 +515,17 @@ def _validate_order(order: Dict[str, Any]) -> Dict[str, Any]:
     summary = _summarize_rows(final_rows)
     if declared_units is not None and declared_units != summary["total_pieces"]:
         warnings.append(f"declared_units_mismatch: declared {declared_units}, parsed {summary['total_pieces']}")
-    if declared_area is not None and abs((declared_area or 0.0) - summary["total_area_m2"]) > 0.05:
-        warnings.append(f"declared_area_mismatch: declared {declared_area:.3f}, parsed {summary['total_area_m2']:.3f}")
+    if declared_area is not None:
+        # Compare the declared source total against its extracted values.
+        parsed_area = 0.0
+        for row in final_rows:
+            try:
+                parsed_area += float(row.get("area") or 0.0)
+            except (TypeError, ValueError):
+                continue
+        parsed_area = round(parsed_area, 3)
+        if abs(declared_area - parsed_area) > 0.05:
+            warnings.append(f"declared_area_mismatch: declared {declared_area:.3f}, parsed {parsed_area:.3f}")
 
     blockers: List[str] = []
     advisories: List[str] = []
@@ -640,7 +656,7 @@ def _generate_processing_pdf(order: Dict[str, Any], rows: Sequence[Dict[str, Any
         dim = str(row.get("dimension") or "").replace("×", "x")
         qty = int(row.get("quantity") or 0)
         position = str(row.get("position") or "-")
-        area = float(row.get("area") or 0.0)
+        area = round_production_area(_row_production_area(row))
         line = f"{index}. {dim} mm x {qty}   pos {position}   area {area:.3f} m2"
         y = _draw_wrapped(page, line, fitz.Rect(56, y, 555, y + 20), fontsize=10) + 2
         index += 1
@@ -1093,6 +1109,7 @@ def _approved_at(order: Dict[str, Any]) -> Optional[str]:
 
 def get_workspace_queue() -> Dict[str, Any]:
     items = get_orders(year="all", limit=200, offset=0)
+    ready_rows = {}
     grouped = {
         "needs_review": [],
         "approved_ready": [],
@@ -1112,6 +1129,8 @@ def get_workspace_queue() -> Dict[str, Any]:
                 grouped["labels_ready" if card.get("labels_pdf_url") else "processing_done"].append(card)
             else:
                 grouped["approved_ready"].append(card)
+                if card["production_eligibility"] == "eligible":
+                    ready_rows[card["order_id"]] = detail.get("rows") or []
             continue
         if status == "in_production":
             grouped["labels_ready" if card.get("labels_pdf_url") else "processing_done"].append(card)
@@ -1148,7 +1167,11 @@ def get_workspace_queue() -> Dict[str, Any]:
             "order_numbers": [item.get("order_number") for item in compatible],
             "order_count": len(compatible),
             "total_pieces": sum(int(item.get("total_pieces") or 0) for item in compatible),
-            "total_area_m2": round(sum(float(item.get("total_area_m2") or 0.0) for item in compatible), 3),
+            "total_area_m2": float(round_production_area(sum(
+                _row_production_area(row)
+                for item in compatible
+                for row in ready_rows[item["order_id"]]
+            ))),
             "reason": (
                 "Exact glass profile match across the selected orders."
                 if len(compatible) > 1 else
@@ -1226,7 +1249,7 @@ def build_workspace_batch_plan(
     blockers: List[Dict[str, Any]] = []
     advisories: List[Dict[str, Any]] = []
     total_pieces = 0
-    total_area = 0.0
+    total_area = Decimal(0)
     glass_types = set()
     profiles = set()
     spacer_total_mm = 0.0
@@ -1249,7 +1272,6 @@ def build_workspace_batch_plan(
         advisories.extend(_warning_items(str(order_number), validation.get("advisory_warnings") or []))
         summary = validation.get("summary") or {}
         total_pieces += int(summary.get("total_pieces") or 0)
-        total_area += float(summary.get("total_area_m2") or 0.0)
         profile = _glass_profile(order.get("rows") or [])
         profiles.add(" | ".join(profile) if profile else "UNSPECIFIED")
         glass_types.update(profile)
@@ -1264,6 +1286,7 @@ def build_workspace_batch_plan(
                 missing_dimensions += 1
                 continue
             width, height = dims
+            total_area += production_area_m2(width, height, quantity)
             perimeter_mm = 2.0 * (float(width) + float(height)) * quantity
             spacer_total_mm += perimeter_mm
             spacer_width = _workspace_spacer_width_mm(row.get("type"))
@@ -1308,7 +1331,7 @@ def build_workspace_batch_plan(
         "summary": {
             "order_count": len(order_cards),
             "total_pieces": total_pieces,
-            "total_area_m2": round(total_area, 3),
+            "total_area_m2": float(round_production_area(total_area)),
             "glass_type_count": len(glass_types),
             "glass_types": sorted(glass_types),
             "profile_count": len(profiles),

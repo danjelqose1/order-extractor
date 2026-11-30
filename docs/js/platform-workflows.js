@@ -192,33 +192,28 @@ function formatProcessingDimension(value, fallback, separator, unit = "mm"){
   return (text.includes(".") ? text : `${text}.0`).replace(".", ",");
 }
 
-function formatM2(value, separator){
-  const numeric = Number.isFinite(value) ? value : 0;
-  const fixed = numeric.toFixed(3);
-  return separator === "comma" ? fixed.replace(".", ",") : fixed;
+function productionAreaMm2(width, height, quantity){
+  // Shaped positions use the dimensions of the rectangular cutting blank.
+  if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0 ||
+      !Number.isSafeInteger(quantity) || quantity <= 0) return null;
+  return width * height * quantity;
+}
+
+function roundProductionArea(areaM2){
+  const scaled = areaM2 * 1000;
+  return Math.round(scaled + scaled * Number.EPSILON) / 1000;
+}
+
+function formatProductionArea(areaM2, separator){
+  if (areaM2 == null) return null;
+  const fixed = roundProductionArea(areaM2).toFixed(3);
+  return `${separator === "comma" ? fixed.replace(".", ",") : fixed} m²`;
 }
 
 function toNumericArea(value){
   if (value == null) return null;
   const normalized = Number(String(value).replace(",", "."));
   return Number.isFinite(normalized) ? normalized : null;
-}
-
-function computeGroupArea(rows){
-  const safeRows = Array.isArray(rows) ? rows : [];
-  let total = 0;
-  let hasValue = false;
-  safeRows.forEach(row => {
-    if (!row) return;
-    const candidate = row.__original?.pdfAreaValue ?? row.__original?.area ?? row.area ?? row.area_m2 ?? row.areaM2;
-    const areaValue = toNumericArea(candidate);
-    if (areaValue != null){
-      total += areaValue;
-      hasValue = true;
-    }
-  });
-  if (!hasValue) return null;
-  return Math.round(total * 1000) / 1000;
 }
 
 function normalizeDimensionNumber(value){
@@ -365,6 +360,7 @@ function collapseGroupDimensions(items, tolerance = DIMENSION_TOLERANCE_MM){
     const positionValue = pickPositionValue(item);
     if (positionValue) bucket.positions.add(positionValue);
     bucket.originRows.push(buildOriginRowPayload(item));
+    // Retain imported area metadata for existing consumers such as labels.
     const areaValue = toNumericArea(item.area ?? item.area_m2 ?? item.areaM2);
     if (areaValue != null){
       bucket.areaTotal += areaValue;
@@ -464,10 +460,33 @@ function generateMotherSheet(rows, options){
   const groups = [];
   let runningIndex = 1;
   let totalLines = 0;
+  let totalAreaMm2 = 0;
 
   for (const [raw, items] of grouped.entries()){
     const override = headerOverrides[raw];
     const display = override && override.trim().length ? override.trim() : normalizeHeaderForDisplay(raw, normalizeLPtoG);
+    // Sum original contributions before dimensions are grouped for presentation.
+    let groupAreaMm2 = 0;
+    for (const item of items){
+      const area = productionAreaMm2(item.width, item.height, Number(item.qty));
+      if (item.invalidDimension || area == null){
+        item.invalidDimension = true;
+        groupAreaMm2 = null;
+      }else if (groupAreaMm2 != null){
+        groupAreaMm2 += area;
+      }
+    }
+    totalAreaMm2 = totalAreaMm2 == null || groupAreaMm2 == null ? null : totalAreaMm2 + groupAreaMm2;
+    const areaValue = groupAreaMm2 == null ? null : groupAreaMm2 / 1_000_000;
+    const areaDisplay = formatProductionArea(areaValue, decimalSeparator);
+    const groupSummary = {
+      raw,
+      display,
+      headerText: areaDisplay ? `${display} — Area: ${areaDisplay}` : display,
+      areaValue,
+      areaDisplay,
+      areaSource: areaDisplay ? "production_dimensions" : null,
+    };
     let localIndex = restartPerGroup ? 1 : runningIndex;
     const assignIndex = ()=> restartPerGroup ? localIndex++ : runningIndex++;
 
@@ -540,19 +559,7 @@ function generateMotherSheet(rows, options){
 
       if (restartPerGroup) runningIndex = localIndex;
       totalLines += groupLines.length;
-      const groupAreaValue = computeGroupArea(groupLines);
-      const groupAreaDisplay = groupAreaValue != null ? `${formatM2(groupAreaValue, decimalSeparator)} m²` : null;
-      const groupHeaderText = groupAreaDisplay ? `${display} — Area: ${groupAreaDisplay}` : display;
-      groups.push({
-        raw,
-        display,
-        headerText: groupHeaderText,
-        lines: groupLines,
-        sections: null,
-        areaValue: groupAreaValue,
-        areaDisplay: groupAreaDisplay,
-        areaSource: groupAreaDisplay ? "pdf" : null,
-      });
+      groups.push({ ...groupSummary, lines: groupLines, sections: null });
       continue;
     }
 
@@ -645,19 +652,7 @@ function generateMotherSheet(rows, options){
 
     if (restartPerGroup) runningIndex = localIndex;
     totalLines += groupLines.length;
-    const groupAreaValue = computeGroupArea(groupLines);
-    const groupAreaDisplay = groupAreaValue != null ? `${formatM2(groupAreaValue, decimalSeparator)} m²` : null;
-    const groupHeaderText = groupAreaDisplay ? `${display} — Area: ${groupAreaDisplay}` : display;
-    groups.push({
-      raw,
-      display,
-      headerText: groupHeaderText,
-      lines: groupLines,
-      sections,
-      areaValue: groupAreaValue,
-      areaDisplay: groupAreaDisplay,
-      areaSource: groupAreaDisplay ? "pdf" : null,
-    });
+    groups.push({ ...groupSummary, lines: groupLines, sections });
   }
 
   const orders = Array.from(orderSet).filter(Boolean);
@@ -665,8 +660,12 @@ function generateMotherSheet(rows, options){
   const clientLabel = clients.length === 1 ? clients[0] : (clients.length ? "(Mixed)" : UNKNOWN_CLIENT_LABEL);
   const today = new Date();
   const headerLine = `Mother Sheet – Client: ${clientLabel || UNKNOWN_CLIENT_LABEL} | Orders: ${orders.length ? orders.join(", ") : "—"} | Date: ${today.toLocaleDateString()}${dimensionUnit === "cm" ? " | Dimensions: cm" : ""}`;
+  const totalAreaValue = groups.length && totalAreaMm2 != null ? totalAreaMm2 / 1_000_000 : null;
+  const totalAreaDisplay = formatProductionArea(totalAreaValue, decimalSeparator);
+  const totalAreaText = totalAreaDisplay ? `Total area: ${totalAreaDisplay}` : "";
 
   const linesOut = [headerLine, ""];
+  if (totalAreaText) linesOut.push(totalAreaText, "");
   groups.forEach((group, groupIndex) => {
     const groupHeader = group && group.headerText ? group.headerText : ((group && group.display) ? group.display : "(Header not set)");
     linesOut.push(groupHeader);
@@ -720,6 +719,8 @@ function generateMotherSheet(rows, options){
     rows: totalLines,
     decimalSeparator,
     dimensionUnit,
+    totalAreaValue,
+    totalAreaText,
   };
 
   return {
