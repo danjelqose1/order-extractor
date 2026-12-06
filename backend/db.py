@@ -452,6 +452,7 @@ class TelegramFile(Base):
     last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     intake_reply_sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     outcome_reply_sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    suppress_telegram_replies: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
 
 
 class WhatsAppFile(Base):
@@ -732,6 +733,7 @@ def _ensure_schema() -> None:
             "download_retry_count": "INTEGER DEFAULT 0",
             "intake_reply_sent_at": "DATETIME",
             "outcome_reply_sent_at": "DATETIME",
+            "suppress_telegram_replies": "BOOLEAN NOT NULL DEFAULT 0",
         }
         for column_name, column_type in telegram_additions.items():
             if column_name not in telegram_columns:
@@ -1103,6 +1105,7 @@ def _serialize_telegram_file(file: TelegramFile, order: Optional[Order] = None) 
         "last_error": file.last_error,
         "intake_reply_sent_at": utc_isoformat(file.intake_reply_sent_at),
         "outcome_reply_sent_at": utc_isoformat(file.outcome_reply_sent_at),
+        "suppress_telegram_replies": file.suppress_telegram_replies,
         "view_url": f"/telegram-files/{file.id}/view",
         "download_url": f"/telegram-files/{file.id}/download",
     }
@@ -1251,6 +1254,7 @@ def insert_extraction_with_rows(
     confidence: Optional[float] = None,
     client_name: Optional[str] = None,
     source_metadata: Optional[Dict[str, Any]] = None,
+    reuse_existing: bool = False,
 ) -> Dict[str, Any]:
     if not rows:
         raise ValueError("rows are required to insert extraction")
@@ -1276,6 +1280,9 @@ def insert_extraction_with_rows(
 
         created_new_version = False
         protected_order_id: Optional[int] = None
+
+        if order and reuse_existing:
+            return {"order_id": order.id, "status": normalize_order_status(order.status), "reused_existing": True}
 
         if not order:
             order = Order(
@@ -1566,6 +1573,7 @@ def update_telegram_file_record(
     duplicate_reason: Optional[str] = None,
     intake_reply_sent_at: Optional[datetime] = None,
     outcome_reply_sent_at: Optional[datetime] = None,
+    suppress_telegram_replies: Optional[bool] = None,
 ) -> Optional[Dict[str, Any]]:
     with get_session() as session:
         record = session.get(TelegramFile, int(file_id))
@@ -1615,6 +1623,8 @@ def update_telegram_file_record(
             record.intake_reply_sent_at = intake_reply_sent_at
         if outcome_reply_sent_at is not None and record.outcome_reply_sent_at is None:
             record.outcome_reply_sent_at = outcome_reply_sent_at
+        if suppress_telegram_replies is not None:
+            record.suppress_telegram_replies = suppress_telegram_replies
         session.flush()
         linked_order = session.get(Order, record.linked_order_id) if record.linked_order_id else None
         return _serialize_telegram_file(record, linked_order)
@@ -2117,54 +2127,95 @@ def _serialize_manual_order(order: ManualOrder, *, include_rows: bool = True) ->
     return data
 
 
+def _manual_row_values(row: Dict[str, Any], manual_format: str) -> Dict[str, Any]:
+    width_mm = float(row.get("width_mm"))
+    height_mm = float(row.get("height_mm"))
+    quantity = int(row.get("quantity"))
+    if width_mm <= 0 or height_mm <= 0 or quantity <= 0:
+        raise ValueError("Width, height, and quantity must be greater than zero.")
+    glass_type = str(row.get("glass_type") or "").strip()
+    if not glass_type:
+        raise ValueError("Glass type is required for every row.")
+    calculated_area = _manual_area(width_mm, height_mm, quantity)
+    override_raw = row.get("area_override_m2")
+    area_override = None if override_raw in (None, "") else round(float(override_raw), 3)
+    if area_override is not None and area_override < 0:
+        raise ValueError("Area override cannot be negative.")
+    section = str(row.get("section") or "").strip()
+    client_position = str(row.get("client_position") or "").strip()
+    index_number: Optional[int] = None
+    position = str(row.get("position") or "").strip()
+    if manual_format == MANUAL_FORMAT_CLIENT_POSITIONS_RED_INDEX:
+        raw_index = row.get("index_number")
+        if raw_index in (None, ""):
+            raise ValueError("Red index is required for every row in this manual format.")
+        numeric_index = float(raw_index)
+        if not numeric_index.is_integer() or numeric_index <= 0:
+            raise ValueError("Red index must be a positive integer.")
+        index_number = int(numeric_index)
+        position = _compose_manual_position(client_position, index_number)
+    return dict(
+        position=position, section=section or None, client_position=client_position or None,
+        index_number=index_number, glass_type=glass_type, width_mm=width_mm, height_mm=height_mm,
+        quantity=quantity, calculated_area_m2=calculated_area, area_override_m2=area_override,
+        final_area_m2=area_override if area_override is not None else calculated_area,
+        notes=str(row.get("notes") or "").strip() or None,
+    )
+
+
 def _replace_manual_order_rows(session: Session, order: ManualOrder, rows: Sequence[Dict[str, Any]]) -> None:
     order.rows.clear()
     session.flush()
     manual_format = _normalize_manual_format(order.manual_format)
     for row in rows:
-        width_mm = float(row.get("width_mm"))
-        height_mm = float(row.get("height_mm"))
-        quantity = int(row.get("quantity"))
-        if width_mm <= 0 or height_mm <= 0 or quantity <= 0:
-            raise ValueError("Width, height, and quantity must be greater than zero.")
-        glass_type = str(row.get("glass_type") or "").strip()
-        if not glass_type:
-            raise ValueError("Glass type is required for every row.")
-        _remember_manual_glass_type(session, glass_type)
-        calculated_area = _manual_area(width_mm, height_mm, quantity)
-        override_raw = row.get("area_override_m2")
-        area_override = None if override_raw in (None, "") else round(float(override_raw), 3)
-        if area_override is not None and area_override < 0:
-            raise ValueError("Area override cannot be negative.")
-        section = str(row.get("section") or "").strip()
-        client_position = str(row.get("client_position") or "").strip()
-        index_number: Optional[int] = None
-        position = str(row.get("position") or "").strip()
-        if manual_format == MANUAL_FORMAT_CLIENT_POSITIONS_RED_INDEX:
-            raw_index = row.get("index_number")
-            if raw_index in (None, ""):
-                raise ValueError("Red index is required for every row in this manual format.")
-            numeric_index = float(raw_index)
-            if not numeric_index.is_integer() or numeric_index <= 0:
-                raise ValueError("Red index must be a positive integer.")
-            index_number = int(numeric_index)
-            position = _compose_manual_position(client_position, index_number)
-        order.rows.append(
-            ManualOrderRow(
-                position=position,
-                section=section or None,
-                client_position=client_position or None,
-                index_number=index_number,
-                glass_type=glass_type,
-                width_mm=width_mm,
-                height_mm=height_mm,
-                quantity=quantity,
-                calculated_area_m2=calculated_area,
-                area_override_m2=area_override,
-                final_area_m2=area_override if area_override is not None else calculated_area,
-                notes=str(row.get("notes") or "").strip() or None,
-            )
+        values = _manual_row_values(row, manual_format)
+        _remember_manual_glass_type(session, values["glass_type"])
+        order.rows.append(ManualOrderRow(**values))
+
+
+def edit_manual_order_rows(order_id: int, changes: Dict[int, Dict[str, Any]], append_rows: Sequence[Dict[str, Any]]) -> None:
+    """Apply validated changes in place inside the caller's version-checked workflow."""
+    aliases = {"red_index": "index_number", "row_notes": "notes"}
+    with get_session() as session:
+        order = session.get(ManualOrder, order_id)
+        manual_format = _normalize_manual_format(order.manual_format)
+        raw = json.loads(order.raw_values_json) if order.raw_values_json else None
+        raw_rows = raw.get("rows") if isinstance(raw, dict) else None
+        have_raw_rows = isinstance(raw_rows, list) and len(raw_rows) == len(order.rows) and all(
+            isinstance(row, dict) for row in raw_rows
         )
+
+        for index, row in enumerate(order.rows):
+            edit = changes.get(row.id)
+            if edit is None:
+                continue
+            fields = {aliases.get(key, key): value for key, value in edit.items()}
+            saved = {key: getattr(row, key) for key in (
+                "position", "section", "client_position", "index_number", "glass_type", "width_mm",
+                "height_mm", "quantity", "area_override_m2", "notes",
+            )}
+            values = _manual_row_values({**saved, **fields}, manual_format)
+            changed_fields = set(fields)
+            if changed_fields & {"client_position", "index_number"} and manual_format == MANUAL_FORMAT_CLIENT_POSITIONS_RED_INDEX:
+                changed_fields.add("position")
+            if changed_fields & {"width_mm", "height_mm", "quantity", "area_override_m2"}:
+                changed_fields.update(("calculated_area_m2", "final_area_m2"))
+            if values["glass_type"] != row.glass_type:
+                _remember_manual_glass_type(session, values["glass_type"])
+            for key in changed_fields:
+                setattr(row, key, values[key])
+            if have_raw_rows:
+                raw_rows[index].update(edit)
+
+        for row in append_rows:
+            values = _manual_row_values({aliases.get(key, key): value for key, value in row.items()}, manual_format)
+            _remember_manual_glass_type(session, values["glass_type"])
+            order.rows.append(ManualOrderRow(**values))
+
+        if have_raw_rows:
+            raw_rows.extend(append_rows)
+            order.raw_values_json = json.dumps(raw, ensure_ascii=False)
+        order.updated_at = datetime.now(timezone.utc)
 
 
 def manual_order_number_exists(order_number: str, *, exclude_id: Optional[int] = None) -> bool:
@@ -2577,6 +2628,7 @@ def list_telegram_files(
     query: Optional[str] = None,
     touched: Optional[bool] = False,
     limit: int = 100,
+    offset: int = 0,
 ) -> List[Dict[str, Any]]:
     normalized_status = (status or "").strip().lower()
     search = (query or "").strip().lower()
@@ -2597,7 +2649,7 @@ def list_telegram_files(
                     func.lower(TelegramFile.telegram_chat_id).like(pattern),
                 )
             )
-        statement = statement.order_by(TelegramFile.received_at.desc(), TelegramFile.id.desc()).limit(safe_limit)
+        statement = statement.order_by(TelegramFile.received_at.desc(), TelegramFile.id.desc()).limit(safe_limit).offset(max(0, offset))
         records = session.execute(
             statement
         ).scalars().all()

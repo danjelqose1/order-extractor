@@ -3,15 +3,18 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import importlib
+from io import BytesIO
 import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 import fitz
 import pytest
 from fastapi.testclient import TestClient
 from jsonschema import validate
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN = "local-test-only-not-a-secret-0123456789"
@@ -75,8 +78,8 @@ def test_initialize_discovery_annotations_and_output_schemas(api):
     init = rpc("initialize", dict(protocolVersion="2025-06-18", capabilities={}, clientInfo={"name":"pytest","version":"1"}))
     assert init["serverInfo"]["name"] == "order-extractor"
     tools = rpc("tools/list", {})["tools"]
-    assert len(tools) == 18
-    readonly = {"platform_health","list_orders","get_order","list_manual_orders","get_manual_order","get_processing_job","get_platform_summary","list_order_artifacts"}
+    assert len(tools) == 22
+    readonly = {"platform_health","list_orders","get_order","list_manual_orders","get_manual_order","get_processing_job","get_platform_summary","list_order_artifacts","list_telegram_files","get_telegram_file"}
     for tool in tools:
         assert tool["annotations"]["readOnlyHint"] == (tool["name"] in readonly)
         assert tool["annotations"]["openWorldHint"] is False
@@ -173,6 +176,126 @@ def test_replace_draft_version_and_protected_later_statuses(api):
     approved = approve(call, changed)
     call("update_manual_order_draft", {**args,"expected_version":approved["version"]}, error="ORDER_PROTECTED")
     call("delete_manual_order_draft", dict(order_id=approved["order_id"],expected_version=approved["version"],confirmed=True), error="ORDER_PROTECTED")
+
+
+def test_edit_manual_rows_keeps_ids_raw_values_and_retries_safe(api):
+    _, _, _, call, _ = api
+    payload = red_draft()
+    payload["dimension_unit"] = "cm"
+    payload["rows"][0]["area_override_m2"] = 1.5
+    order = call("create_manual_order_draft", payload)
+    first, second = order["rows"]
+    args = dict(order_id=order["order_id"], expected_version=order["version"], idempotency_key="targeted-edit-001",
+                edits=[dict(row_id=first["id"], height_mm=685, area_override_m2=None)],
+                append_rows=[{**payload["rows"][1], "red_index": 3}])
+    saved = call("edit_manual_order_draft_rows", args)
+    assert saved["rows"][0]["id"] == first["id"]
+    assert saved["rows"][0]["height_mm"] == 685
+    assert saved["rows"][0]["final_area_m2"] == pytest.approx(0.686)
+    assert saved["rows"][1] == second
+    assert saved["rows"][2]["red_index"] == 3
+    assert saved["dimension_unit"] == "cm"
+    assert saved["raw_values"]["rows"][1] == order["raw_values"]["rows"][1]
+    assert saved["raw_values"]["rows"][0]["area_override_m2"] is None
+    assert call("edit_manual_order_draft_rows", args) == saved
+    call("edit_manual_order_draft_rows", {**args, "edits": [dict(row_id=first["id"], height_mm=685)]}, error="IDEMPOTENCY_CONFLICT")
+    call("edit_manual_order_draft_rows", {**args, "idempotency_key": "targeted-edit-002"}, error="VERSION_CONFLICT")
+
+
+def test_edit_manual_rows_validates_ownership_and_indexes_before_writing(api):
+    _, _, _, call, _ = api
+    order = call("create_manual_order_draft", red_draft())
+    other = call("create_manual_order_draft", draft(order_number="MCP-002", idempotency_key="test-create-002"))
+    args = dict(order_id=order["order_id"], expected_version=order["version"], idempotency_key="invalid-edit-001")
+    first, second = order["rows"]
+    call("edit_manual_order_draft_rows", {**args, "edits": [dict(row_id=other["rows"][0]["id"], quantity=3)]}, error="ROW_NOT_FOUND")
+    call("edit_manual_order_draft_rows", {**args, "edits": [dict(row_id=first["id"], red_index=2)]}, error="VALIDATION_ERROR")
+    assert call("get_manual_order", {"order_id": order["order_id"]}) == order
+    result = call("edit_manual_order_draft_rows", {**args, "edits": [dict(row_id=first["id"], red_index=2), dict(row_id=second["id"], red_index=1)]})
+    assert [(r["id"], r["position"]) for r in result["rows"]] == [(first["id"], "A 2"), (second["id"], "A 1")]
+    approved = approve(call, result)
+    call("edit_manual_order_draft_rows", {**args, "expected_version": approved["version"], "idempotency_key": "protected-edit-001",
+         "edits": [dict(row_id=first["id"], quantity=3)]}, error="ORDER_PROTECTED")
+
+
+@pytest.mark.parametrize("media_type,filename", [("application/pdf", "Aureli.pdf"), ("image/jpeg", "Aureli.jpg")])
+def test_telegram_file_tools_run_the_existing_draft_queue(api, monkeypatch, media_type, filename):
+    module, _, _, call, _ = api
+    replies = []
+
+    async def record_reply(*args):
+        replies.append(args)
+        return True
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "mock-token")
+    monkeypatch.setattr(module, "_telegram_reply", record_reply)
+    if media_type == "application/pdf":
+        with fitz.open() as pdf:
+            pdf.new_page().insert_text((72, 72), "R-26-0931")
+            raw = pdf.tobytes()
+        provider = "call_llm_for_pdf_base64_visual"
+    else:
+        image = BytesIO()
+        Image.new("RGB", (80, 80), "white").save(image, format="JPEG")
+        raw = image.getvalue()
+        provider = "call_llm_for_image_visual"
+    parsed = dict(order_number="R-26-0931", client_name="Aureli", rows=[dict(
+        order_number="R-26-0931", type="4F", dimension="600x1200", position="A", quantity=1, area=0.72)])
+    provider_calls = []
+
+    def extract(source_bytes, **kwargs):
+        provider_calls.append(source_bytes)
+        return dict(raw=parsed, data=parsed, model_used="test-vision")
+
+    monkeypatch.setattr(module, provider, extract)
+
+    def save_file(status, **fields):
+        return module.db_module.create_telegram_file_record(**module._store_telegram_file(raw, filename),
+            mime_type=media_type, telegram_chat_id=123, telegram_message_id=456, telegram_sender_name="Aureli",
+            extraction_status=status, **fields)["id"]
+
+    def wait_for_draft(file_id):
+        until = time.monotonic() + 5
+        while time.monotonic() < until:
+            result = call("get_telegram_file", {"telegram_file_id": file_id})
+            if result["extraction_status"] == "extracted":
+                return result
+            assert result["extraction_status"] != "failed", module.db_module.get_telegram_file(file_id)["last_error"]
+            time.sleep(0.03)
+        pytest.fail("Telegram extraction did not produce a draft")
+
+    file_id = save_file("failed")
+    hidden_id = save_file("failed")
+    module.db_module.soft_delete_telegram_file_record(hidden_id)
+    page = call("list_telegram_files", {"query": "Aureli", "limit": 1})
+    assert [item["telegram_file_id"] for item in page["items"]] == [file_id]
+    assert not page["has_more"]
+    assert "file_path" not in page["items"][0] and "telegram_chat_id" not in page["items"][0]
+    call("get_telegram_file", {"telegram_file_id": hidden_id}, error="NOT_FOUND")
+    args = dict(telegram_file_id=file_id, idempotency_key="queue-telegram-001")
+    monkeypatch.setenv("ORDER_EXTRACTOR_MCP_READ_ONLY", "true")
+    call("queue_telegram_order_draft", args, error="FORBIDDEN")
+    monkeypatch.delenv("ORDER_EXTRACTOR_MCP_READ_ONLY")
+    queued = call("queue_telegram_order_draft", args)
+    assert queued["extraction_status"] == "queued"
+    extracted = wait_for_draft(file_id)
+    order = call("get_order", {"order_id": extracted["order_id"]})
+    assert order["status"] == "draft" and order["rows"][0]["dimension"] == "600x1200"
+    assert call("queue_telegram_order_draft", args) == queued
+    assert call("queue_telegram_order_draft", {**args, "idempotency_key": "queue-telegram-002"}) == extracted
+
+    duplicate_id = save_file("duplicate", duplicate_status="duplicate", duplicate_of_file_id=file_id)
+    duplicate = call("queue_telegram_order_draft", dict(telegram_file_id=duplicate_id, idempotency_key="queue-telegram-003"))
+    assert duplicate["duplicate_of_file_id"] == file_id
+    assert provider_calls == [raw]
+
+    # A legacy entry can lack an inbox duplicate/link even if these bytes were already extracted.
+    unlinked_id = save_file("failed")
+    call("queue_telegram_order_draft", dict(telegram_file_id=unlinked_id, idempotency_key="queue-telegram-004"))
+    assert wait_for_draft(unlinked_id)["order_id"] == order["order_id"]
+    assert call("get_order", {"order_id": order["order_id"]}) == order
+    assert call("list_orders")["total"] == 1
+    assert replies == []
 
 
 def test_confirmation_and_readonly_authorization(api, monkeypatch):

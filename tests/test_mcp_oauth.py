@@ -109,7 +109,7 @@ def test_signed_oauth_initialize_discovery_and_read(oauth_api):
     initialized = api.rpc("initialize", dict(protocolVersion="2025-06-18", capabilities={}, clientInfo={"name":"oauth-test","version":"1"}), token)
     assert initialized.status_code == 200
     tools = api.rpc("tools/list", access_token=token).json()["result"]["tools"]
-    assert len(tools) == 18
+    assert len(tools) == 22
     for tool in tools:
         expected = ["orders:read"] if tool["annotations"]["readOnlyHint"] else SCOPES.split()
         assert tool["securitySchemes"] == [{"type":"oauth2","scopes":expected}]

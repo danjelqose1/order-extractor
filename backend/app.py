@@ -2,6 +2,7 @@ from __future__ import annotations
 import asyncio
 import base64, csv, hashlib, json, os, re, sys
 from collections import deque
+from contextlib import nullcontext
 from contextvars import ContextVar
 from copy import deepcopy
 from datetime import date, datetime, timedelta, timezone
@@ -153,6 +154,7 @@ except ValueError:
 
 _telegram_queue: Deque[int] = deque()
 _telegram_queued_ids: Set[int] = set()
+_telegram_requeue_ids: Set[int] = set()
 _telegram_queue_lock = threading.Lock()
 _telegram_queue_task: Optional[asyncio.Task] = None
 _telegram_event_clients: Set[asyncio.Queue] = set()
@@ -2634,6 +2636,7 @@ def _extract_order_file_bytes(
     source: str,
     source_metadata: Optional[Dict[str, Any]] = None,
     force_ocr: bool = False,
+    reuse_existing: bool = False,
 ) -> Dict[str, Any]:
     if not raw_bytes:
         raise HTTPException(
@@ -2846,28 +2849,45 @@ def _extract_order_file_bytes(
                 )
                 combined_warnings = _dedupe_warnings(combined_warnings + ["possible_duplicate_order"])
 
-        insert_result = insert_extraction_with_rows(
-            source=source,
-            rows=final_rows,
-            raw_input=raw_input_data_url,
-            prepared_text=prepared_text,
-            llm_output_json=llm_output_json,
-            model_used=bundle.get("model_used") or EXTRACTION_MODEL,
-            hash_value=hash_value,
-            confidence=data_payload.get("confidence"),
-            client_name=client_name,
-            source_metadata=metadata,
-        )
+        with db_module.atomic_workflow() if reuse_existing else nullcontext():
+            if reuse_existing:
+                current = get_telegram_file(int(telegram_file_record_id))
+                if not current or current.get("deleted"):
+                    raise HTTPException(status_code=404, detail="Telegram file not found")
+            insert_result = insert_extraction_with_rows(
+                source=source,
+                rows=final_rows,
+                raw_input=raw_input_data_url,
+                prepared_text=prepared_text,
+                llm_output_json=llm_output_json,
+                model_used=bundle.get("model_used") or EXTRACTION_MODEL,
+                hash_value=hash_value,
+                confidence=data_payload.get("confidence"),
+                client_name=client_name,
+                source_metadata=metadata,
+                reuse_existing=reuse_existing,
+            )
+            if reuse_existing:
+                if possible_duplicate and possible_duplicate["id"] == insert_result["order_id"]:
+                    possible_duplicate = None
+                update_telegram_file_record(
+                    int(telegram_file_record_id), linked_order_id=insert_result["order_id"],
+                    extraction_status="extracted", processed_at=datetime.now(timezone.utc),
+                    duplicate_status="possible_duplicate" if possible_duplicate else None,
+                    duplicate_reason=possible_duplicate_reason if possible_duplicate else None,
+                    clear_last_error=True,
+                )
         draft_order_id = insert_result["order_id"]
         # Advisory evaluation must never interrupt extraction or alter its workflow.
-        try:
-            from ai_decisions_service import evaluate_saved
-            evaluate_saved(draft_order_id)
-        except Exception:
-            logging.getLogger(__name__).warning("AI Decisions evaluation unavailable", exc_info=False)
+        if not insert_result.get("reused_existing"):
+            try:
+                from ai_decisions_service import evaluate_saved
+                evaluate_saved(draft_order_id)
+            except Exception:
+                logging.getLogger(__name__).warning("AI Decisions evaluation unavailable", exc_info=False)
         status = insert_result.get("status", "draft")
         saved_order_id = draft_order_id if status == "approved" else None
-        if source == "telegram" and telegram_file_record_id and possible_duplicate:
+        if source == "telegram" and telegram_file_record_id and possible_duplicate and not reuse_existing:
             update_telegram_file_record(
                 int(telegram_file_record_id),
                 linked_order_id=draft_order_id,
@@ -3273,7 +3293,7 @@ def _is_retryable_telegram_extraction_error(exc: Exception) -> bool:
 def _public_telegram_file(record: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     if not isinstance(record, dict):
         return None
-    blocked = {"file_path", "stored_filename", "telegram_file_id", "file_sha256"}
+    blocked = {"file_path", "stored_filename", "telegram_file_id", "file_sha256", "suppress_telegram_replies"}
     return {key: value for key, value in record.items() if key not in blocked}
 
 
@@ -3351,18 +3371,26 @@ def _ensure_telegram_queue_runner() -> None:
         _telegram_queue_task = loop.create_task(_drain_telegram_extraction_queue())
 
 
-def _enqueue_telegram_extraction(file_id: Any) -> bool:
+def _enqueue_telegram_extraction(file_id: Any, *, retry_if_active: bool = False) -> bool:
     try:
         normalized_id = int(file_id)
     except (TypeError, ValueError):
         return False
     with _telegram_queue_lock:
         if normalized_id in _telegram_queued_ids:
+            if retry_if_active:
+                _telegram_requeue_ids.add(normalized_id)
             return False
         _telegram_queued_ids.add(normalized_id)
         _telegram_queue.append(normalized_id)
     _ensure_telegram_queue_runner()
     return True
+
+
+async def _wake_mcp_telegram_extraction(file_id: int) -> None:
+    record = await asyncio.to_thread(get_telegram_file, file_id)
+    if record and not record.get("deleted") and record.get("suppress_telegram_replies") and record["extraction_status"] == "queued":
+        _enqueue_telegram_extraction(file_id, retry_if_active=True)
 
 
 async def _drain_telegram_extraction_queue() -> None:
@@ -3372,10 +3400,9 @@ async def _drain_telegram_extraction_queue() -> None:
         with _telegram_queue_lock:
             while _telegram_queue and len(batch) < TELEGRAM_EXTRACTION_CONCURRENCY:
                 batch.append(_telegram_queue.popleft())
-        if not batch:
-            with _telegram_queue_lock:
+            if not batch:
                 _telegram_queue_task = None
-            return
+                return
         outcomes = await asyncio.gather(
             *(_process_telegram_queue_job(file_id) for file_id in batch),
             return_exceptions=True,
@@ -3422,7 +3449,7 @@ def _telegram_source_metadata(record: Dict[str, Any]) -> Dict[str, Any]:
 
 def _process_telegram_queue_job_sync(file_id: int) -> Dict[str, Any]:
     record = get_telegram_file(file_id)
-    if not record:
+    if not record or record.get("deleted"):
         return {"status": "missing", "file_id": file_id}
     if record.get("extraction_status") == "extracted":
         return {"status": "already_extracted", "file_id": file_id, "record": record}
@@ -3446,15 +3473,24 @@ def _process_telegram_queue_job_sync(file_id: int) -> Dict[str, Any]:
         try:
             latest = get_telegram_file(file_id) or record
             path = _safe_telegram_file_path(latest)
-            raw_bytes = path.read_bytes()
+            filename = str(latest.get("original_filename") or "telegram-order.pdf")
+            mime_type = str(latest.get("mime_type") or "application/pdf")
+            silent_retry = latest.get("suppress_telegram_replies", False)
+            if silent_retry:
+                with path.open("rb") as source_file:
+                    raw_bytes = source_file.read(TELEGRAM_MAX_FILE_BYTES + 1)
+                _validate_telegram_file_bytes(raw_bytes, filename, mime_type)
+            else:
+                raw_bytes = path.read_bytes()
             result = _extract_order_file_bytes(
                 raw_bytes=raw_bytes,
-                filename=str(latest.get("original_filename") or "telegram-order.pdf"),
-                content_type=str(latest.get("mime_type") or "application/pdf"),
+                filename=filename,
+                content_type=mime_type,
                 source="telegram",
                 source_metadata=_telegram_source_metadata(latest),
+                reuse_existing=silent_retry,
             )
-            updated = update_telegram_file_record(
+            updated = get_telegram_file(file_id) if silent_retry else update_telegram_file_record(
                 file_id,
                 linked_order_id=result.get("draft_order_id"),
                 extraction_status="extracted",
@@ -3509,7 +3545,7 @@ def _process_telegram_queue_job_sync(file_id: int) -> Dict[str, Any]:
 
 async def _send_telegram_reply_once(record: Dict[str, Any], *, kind: str, text: str) -> None:
     sent_field = "intake_reply_sent_at" if kind == "intake" else "outcome_reply_sent_at"
-    if record.get(sent_field):
+    if record.get(sent_field) or record.get("suppress_telegram_replies"):
         return
     token = _telegram_token_optional()
     chat_id = record.get("telegram_chat_id")
@@ -3668,7 +3704,7 @@ async def _process_telegram_queue_job(file_id: int) -> Dict[str, Any]:
     )
     outcome: Dict[str, Any] = {"status": "missing", "file_id": int(file_id)}
     try:
-        if not record:
+        if not record or record.get("deleted"):
             return outcome
 
         initial_status = str(record.get("extraction_status") or "")
@@ -3719,7 +3755,11 @@ async def _process_telegram_queue_job(file_id: int) -> Dict[str, Any]:
         return outcome
     finally:
         with _telegram_queue_lock:
-            _telegram_queued_ids.discard(int(file_id))
+            if file_id in _telegram_requeue_ids:
+                _telegram_requeue_ids.discard(file_id)
+                _telegram_queue.append(file_id)
+            else:
+                _telegram_queued_ids.discard(file_id)
         _telegram_log_context.reset(context_token)
 
 
@@ -5241,4 +5281,4 @@ def diag():
 
 # Optional private MCP endpoint; legacy routes and frontend CORS retain their behavior.
 from mcp_server import install_mcp
-install_mcp(app, db_module, _load_price_config, INVOICES_PATH)
+install_mcp(app, db_module, _load_price_config, INVOICES_PATH, wake_telegram_extraction=_wake_mcp_telegram_extraction)

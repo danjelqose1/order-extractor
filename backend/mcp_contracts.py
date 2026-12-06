@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import date
 from typing import Any, Generic, Literal, TypeVar
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
 
 
 class Contract(BaseModel):
@@ -18,7 +18,7 @@ class ManualRow(Contract):
     section: str = Field(default="", max_length=255)
     position: str = Field(default="", max_length=80)
     client_position: str = Field(default="", max_length=120)
-    red_index: int | None = Field(default=None, gt=0, strict=True)
+    red_index: int | None = Field(default=None, gt=0, le=2147483647, strict=True)
     width_mm: float = Field(gt=0, le=99999)
     height_mm: float = Field(gt=0, le=99999)
     quantity: int = Field(gt=0, le=2147483647, strict=True)
@@ -70,6 +70,65 @@ class VersionedOrder(OrderRef):
 class UpdateDraft(ManualRef):
     expected_version: str = Field(min_length=64, max_length=64)
     replacement: ManualDraft = Field(description="Complete replacement of every editable header and row field; omitted optional fields use their defaults.")
+
+
+class ManualRowEdit(Contract):
+    row_id: int = Field(gt=0, le=9223372036854775807, strict=True, description="The saved row's id returned by get_manual_order, distinct from its red index or client position.")
+    section: str | None = Field(default=None, max_length=255)
+    position: str | None = Field(default=None, max_length=80)
+    client_position: str | None = Field(default=None, max_length=120)
+    red_index: int | None = Field(default=None, gt=0, le=2147483647, strict=True)
+    width_mm: float | None = Field(default=None, gt=0, le=99999)
+    height_mm: float | None = Field(default=None, gt=0, le=99999)
+    quantity: int | None = Field(default=None, gt=0, le=2147483647, strict=True)
+    glass_type: str | None = Field(default=None, min_length=1, max_length=255)
+    row_notes: str | None = Field(default=None, max_length=4000)
+    area_override_m2: float | None = Field(default=None, ge=0, description="Send null to restore the calculated area.")
+
+    @model_serializer(mode="wrap")
+    def serialize_supplied_fields(self, handler):
+        return {key: value for key, value in handler(self).items() if key in self.model_fields_set}
+
+    @model_validator(mode="after")
+    def validate_changes(self):
+        changes = self.model_dump(exclude_unset=True, exclude={"row_id"})
+        if not changes:
+            raise ValueError("Supply at least one field to edit.")
+        if any(value is None for key, value in changes.items() if key != "area_override_m2"):
+            raise ValueError("Only the area override accepts null; use an empty string to clear optional text.")
+        if self.glass_type is not None and not self.glass_type.strip():
+            raise ValueError("Glass type must contain text.")
+        return self
+
+
+class EditManualDraftRows(ManualRef):
+    expected_version: str = Field(min_length=64, max_length=64)
+    idempotency_key: str = Field(min_length=8, max_length=128)
+    edits: list[ManualRowEdit] = Field(default_factory=list, max_length=1000)
+    append_rows: list[ManualRow] = Field(default_factory=list, max_length=1000)
+
+    @model_validator(mode="after")
+    def validate_batch(self):
+        if not self.edits and not self.append_rows:
+            raise ValueError("Supply rows to edit or append.")
+        if len({edit.row_id for edit in self.edits}) != len(self.edits):
+            raise ValueError("Edit each row only once per request.")
+        return self
+
+
+class TelegramFileFilters(Contract):
+    query: str | None = Field(default=None, max_length=255, description="Search saved filenames and sender names.")
+    status: str | None = Field(default=None, max_length=40)
+    limit: int = Field(default=25, ge=1, le=100)
+    offset: int = Field(default=0, ge=0, le=1000000)
+
+
+class TelegramFileRef(Contract):
+    telegram_file_id: int = Field(gt=0, le=9223372036854775807, strict=True, description="Order Extractor's inbox record ID from list_telegram_files, not Telegram's remote file ID.")
+
+
+class ExtractTelegramDraft(TelegramFileRef):
+    idempotency_key: str = Field(min_length=8, max_length=128)
 
 
 class ConfirmOrder(VersionedOrder):
@@ -190,6 +249,25 @@ class OrdersPage(Contract):
     items: list[OrderSummary]
     total: int
     limit: int
+    offset: int
+    has_more: bool
+
+
+class TelegramFileView(Contract):
+    telegram_file_id: int
+    filename: str
+    media_type: str
+    received_at: str | None
+    sender_name: str | None
+    extraction_status: str
+    duplicate_status: str
+    duplicate_of_file_id: int | None = None
+    order_id: str | None = None
+    order_status: str | None = None
+
+
+class TelegramFilesPage(Contract):
+    items: list[TelegramFileView]
     offset: int
     has_more: bool
 

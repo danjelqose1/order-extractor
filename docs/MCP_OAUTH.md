@@ -156,7 +156,7 @@ reuse the production API identifier for a different endpoint.
 5. Copy ChatGPT's displayed redirect URI into the Auth0 application's Allowed
    Callback URLs and save it.
 6. Complete linking by signing in as the approved factory user and granting access.
-7. Confirm 18 tools are visible. Start with platform_health and list_manual_orders.
+7. Confirm 22 tools are visible. Start with platform_health and list_manual_orders.
 8. With writes enabled on the backend, use a designated test draft to verify the
    separate create, approve and processing actions. Existing status/version and
    explicit-confirmation rules continue to apply.

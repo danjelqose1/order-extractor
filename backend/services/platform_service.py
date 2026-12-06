@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import base64
+from collections import Counter
 from copy import deepcopy
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -32,6 +34,8 @@ class PlatformService:
     def invoke(self, name, args, *, actor, request_id, write=False, output_model=None):
         payload = args.model_dump(mode="json")
         order_ref = payload.get("order_id")
+        if payload.get("telegram_file_id"):
+            order_ref = f"telegram:{payload['telegram_file_id']}"
         try:
             if not order_ref and payload.get("processing_job_id"):
                 job = self.repo.get_job(payload["processing_job_id"])
@@ -157,7 +161,15 @@ class PlatformService:
     list_manual_orders = list_orders
 
     def get_order(self, args):
-        return self._view(args.order_id)
+        order = self._snapshot(args.order_id)
+        view = self._view(args.order_id, order)
+        if view["storage_source"] == "pdf" and view["source"] == "telegram" and view["status"] == "draft":
+            from workspace_service import _validate_order
+            validation = _validate_order(order)
+            view["warnings"] = list(dict.fromkeys([
+                *view["warnings"], *validation["blocker_warnings"], *validation["advisory_warnings"],
+            ]))
+        return view
 
     get_manual_order = get_order
 
@@ -184,6 +196,78 @@ class PlatformService:
             raise WorkflowError("DUPLICATE_ORDER_NUMBER", "This order number already exists.")
         self.db.update_manual_order(order["id"], payload)
         return self._view(args.order_id)
+
+    def edit_manual_order_draft_rows(self, args):
+        order = self._versioned(args)
+        if order["status"] != "draft":
+            raise WorkflowError("ORDER_PROTECTED", "Only Draft manual orders may be edited.")
+        if args.append_rows and len(order["rows"]) + len(args.append_rows) > 1000:
+            raise WorkflowError("VALIDATION_ERROR", "Appending rows would exceed the 1,000-row limit.")
+
+        edits = {edit.row_id: edit.model_dump(exclude={"row_id"}) for edit in args.edits}
+        saved_indexes = {row["id"]: row["index_number"] for row in order["rows"]}
+        if edits.keys() - saved_indexes.keys():
+            raise WorkflowError("ROW_NOT_FOUND", "An edited row does not belong to this draft. Read the saved rows again.")
+        red_mode = order["manual_format"] == self.db.MANUAL_FORMAT_CLIENT_POSITIONS_RED_INDEX
+        new_indexes = [row.red_index for row in args.append_rows]
+        if red_mode:
+            if any("position" in edit for edit in edits.values()):
+                raise WorkflowError("VALIDATION_ERROR", "Change client_position or red_index in this manual format.")
+            if None in new_indexes:
+                raise WorkflowError("VALIDATION_ERROR", "Every appended row needs its own red index in this manual format.")
+            edited_indexes = {row_id: edit["red_index"] for row_id, edit in edits.items() if "red_index" in edit}
+            changed_indexes = set(new_indexes) | {index for row_id, index in edited_indexes.items() if index != saved_indexes[row_id]}
+            counts = Counter([*new_indexes, *{**saved_indexes, **edited_indexes}.values()])
+            duplicates = sorted(index for index in changed_indexes if counts[index] > 1)
+            if duplicates:
+                raise WorkflowError("VALIDATION_ERROR", "Red indexes must be unique.", issues=[
+                    dict(field="red_index", code="duplicate", message=f"Red index {index} occurs more than once.")
+                    for index in duplicates
+                ])
+        elif any(index is not None for index in new_indexes) or any("red_index" in edit for edit in edits.values()):
+            raise WorkflowError("VALIDATION_ERROR", "Red indexes require Client Positions + Red Index mode.")
+
+        self.db.edit_manual_order_rows(order["id"], edits, [row.model_dump() for row in args.append_rows])
+        return self._view(args.order_id)
+
+    @staticmethod
+    def _telegram_view(record):
+        order = record.get("linked_order") or {}
+        return dict(
+            telegram_file_id=record["id"], filename=record["original_filename"], media_type=record["mime_type"],
+            received_at=record["received_at"], sender_name=record["telegram_sender_name"],
+            extraction_status=record["extraction_status"], duplicate_status=record["duplicate_status"],
+            duplicate_of_file_id=record["duplicate_of_file_id"],
+            order_id=f"pdf:{order['id']}" if order else None, order_status=order.get("status"),
+        )
+
+    def _telegram_file(self, file_id):
+        record = self.db.get_telegram_file(file_id)
+        if not record or record["deleted"]:
+            raise WorkflowError("NOT_FOUND", "Telegram file not found.")
+        return record
+
+    def list_telegram_files(self, args):
+        records = self.db.list_telegram_files(status=args.status, query=args.query, touched=None,
+                                              limit=args.limit + 1, offset=args.offset)
+        return dict(items=[self._telegram_view(record) for record in records[:args.limit]],
+                    offset=args.offset, has_more=len(records) > args.limit)
+
+    def get_telegram_file(self, args):
+        return self._telegram_view(self._telegram_file(args.telegram_file_id))
+
+    def queue_telegram_order_draft(self, args):
+        record = self._telegram_file(args.telegram_file_id)
+        status = record["extraction_status"]
+        if record["linked_order"] or status in {"duplicate", "queued", "processing", "download_queued", "downloading"}:
+            return self._telegram_view(record)
+        if status not in {"received", "failed"} or not record["file_path"]:
+            raise WorkflowError("FILE_UNAVAILABLE", "The inbox does not have a saved PDF or photo eligible for extraction.")
+        queued = self.db.update_telegram_file_record(
+            args.telegram_file_id, extraction_status="queued", queued_at=datetime.now(timezone.utc),
+            retry_count=0, clear_last_error=True, suppress_telegram_replies=True,
+        )
+        return self._telegram_view(queued)
 
     def approve_order(self, args):
         order = self._versioned(args)

@@ -63,8 +63,8 @@ inputs, not another order store. Artifact bytes live in SQLite, so they share
 the durability of the existing `DB_DIR/orders.db`.
 
 Invoice drafts reuse the existing JavaScript pricing engine with `allowAi:false`,
-the real server price configuration and factory aliases. No OpenAI API call is
-made by MCP. Unresolved prices remain flagged. There is no invoice finalization,
+the real server price configuration and factory aliases. Invoice drafting makes
+no OpenAI API call. Unresolved prices remain flagged. There is no invoice finalization,
 sending, printing, or invoice PDF tool. Draft JSON is a persistent artifact.
 `/api/invoices` and MCP now share transactional `app_documents` storage: on the
 first write, existing `invoices.json` jobs are retained in the database; the
@@ -91,6 +91,10 @@ All `openWorldHint` values are **false**. `R`, `D`, and `I` below are
 | `list_order_artifacts` | true | false | true | New artifacts and available existing workspace PDFs |
 | `create_manual_order_draft` | false | false | true | Idempotency key; creates Draft only |
 | `update_manual_order_draft` | false | true | false | Draft only; expected version; full replacement |
+| `edit_manual_order_draft_rows` | false | true | true | Draft only; expected version; patch saved rows by ID or append at the end |
+| `list_telegram_files` | true | false | true | Search inbox records by filename or sender; includes touched files and excludes deleted ones |
+| `get_telegram_file` | true | false | true | Check extraction status, duplicate reference and linked order |
+| `queue_telegram_order_draft` | false | false | true | Reuse an existing link or queue extraction of an eligible saved PDF or photo |
 | `approve_order` | false | true | false | Expected version, validation, `confirmed:true` |
 | `send_order_to_processing` | false | true | true | Approved only; expected version, key, confirmation |
 | `apply_danko_rounding` | false | false | true | Job version; preserves original dimensions/areas |
@@ -172,6 +176,34 @@ fields. Exact JSON schemas are advertised by `tools/list` and defined in
 Editing requires `{"order_id":"manual:42","expected_version":"...",
 "replacement":{...complete draft fields...}}`. Omitted optional fields reset to
 their defaults. This is **replacement**, not a patch.
+
+For targeted edits, fetch the draft through `get_manual_order` and use its saved
+row `id` and order `version`. Pass only the changed fields in `edits`. Supply
+complete new rows in `append_rows`; they go at the end in the supplied order.
+For example, the following changes the height of saved row 317:
+
+```json
+{
+  "order_id": "manual:42",
+  "expected_version": "<version from get_manual_order>",
+  "idempotency_key": "edit-42-height-317",
+  "edits": [{"row_id": 317, "height_mm": 685}]
+}
+```
+
+`row_id` is distinct from the customer's position and the red index. Pass
+`area_override_m2: null` to clear a row's override. Edits and appends commit as
+one change, and unchanged rows keep their IDs. The standard draft protection
+and stale-version checks apply.
+
+For Telegram, use the inbox record `telegram_file_id` from `list_telegram_files`
+with `queue_telegram_order_draft` and an `idempotency_key`. The existing extractor
+does the work asynchronously. Poll with `get_telegram_file` and open the linked
+`pdf:` order with `get_order`. For duplicates, use `duplicate_of_file_id` to check
+the original inbox entry. Only stored PDFs and images in eligible states are
+queued by this tool. Existing links are reused. A failed extraction can be
+retried with a new key. The tool leaves newly extracted orders in Draft and
+does not send Telegram messages for jobs it queues.
 
 Approval requires `{"order_id":"manual:42","expected_version":"...",
 "confirmed":true}`. Processing adds `"idempotency_key":"process-42-001"`.
@@ -361,7 +393,7 @@ After configuring OAuth, the current documented steps are:
 6. Open **Plugins**, select **+**, give the app a name and description. Under
    **Connection**, choose **Tunnel** and select the associated tunnel (or enter
    the tunnel ID), or enter the authenticated public HTTPS MCP URL.
-7. Complete OAuth/account linking, create the connection and review all 18 tools.
+7. Complete OAuth/account linking, create the connection and review all 22 tools.
 8. Start a new conversation, choose Developer mode from the tools/plus menu,
    select this app, and test reads followed by explicitly confirmed writes on
    test records. Check retries, stale versions and out-of-scope requests.
