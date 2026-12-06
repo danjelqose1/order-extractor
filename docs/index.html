@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="./css/invoices.css?v=20261017-invoices1" media="screen">
 <link rel="stylesheet" href="./css/ai-decisions.css">
   <link rel="stylesheet" href="./css/flete-dalje.css">
+  <link rel="stylesheet" href="./css/platform-operator.css" media="screen">
 </head>
 <body>
   <svg class="icon-sprite" aria-hidden="true">
@@ -86,6 +87,9 @@
         <p id="pageSubtitle" class="muted">Monitor incoming orders, review work, and production readiness.</p>
       </div>
       <div class="app-header-actions">
+        <button type="button" id="platformOperatorOpen" class="btn small" aria-expanded="false" aria-controls="platformOperator" hidden>
+          <svg aria-hidden="true"><use href="#icon-sparkles"></use></svg><span>Assistant</span>
+        </button>
         <button type="button" id="activityCenterToggle" class="activity-center-toggle" aria-expanded="false" aria-controls="activityCenter">
           <span class="activity-toggle-icon" aria-hidden="true">↻</span>
           <span>Activity</span>
@@ -2213,6 +2217,30 @@
   <input type="file" id="pdfEditorImageInput" accept="image/png,image/jpeg,image/webp" hidden />
   <input type="file" id="scanFileInput" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple hidden />
 
+  <aside id="platformOperator" class="platform-operator" aria-labelledby="platformOperatorTitle" data-platform-operator hidden>
+    <header class="platform-operator-header">
+      <div class="platform-operator-icon"><svg aria-hidden="true"><use href="#icon-sparkles"></use></svg></div>
+      <div><h2 id="platformOperatorTitle">Factory Assistant</h2><p id="platformOperatorPage" class="muted"></p></div>
+      <button type="button" class="btn small" id="platformOperatorClose" aria-label="Close assistant">×</button>
+    </header>
+    <form id="platformOperatorUnlock" class="platform-operator-unlock">
+      <label>Assistant access key <input type="password" id="platformOperatorKey" required autocomplete="off" maxlength="300" /></label>
+      <button type="submit" class="btn primary">Unlock</button>
+    </form>
+    <div id="platformOperatorChat" class="platform-operator-chat" hidden>
+      <div id="platformOperatorLog" class="platform-operator-log" role="log" aria-label="Assistant conversation"></div>
+      <section id="platformOperatorReview" class="platform-operator-review" aria-label="Action to review" hidden></section>
+      <form id="platformOperatorForm" class="platform-operator-compose">
+        <label class="platform-operator-control"><input type="checkbox" id="platformOperatorRoutine" /> Apply routine draft changes I request</label>
+        <div class="platform-operator-entry">
+          <textarea id="platformOperatorMessage" rows="2" maxlength="4000" aria-label="Message the assistant" placeholder="What should I do in Order Extractor?"></textarea>
+          <button type="submit" class="btn primary" id="platformOperatorSend">Send</button>
+        </div>
+      </form>
+    </div>
+    <p id="platformOperatorStatus" class="platform-operator-status muted" role="status" hidden></p>
+  </aside>
+
 <script src="./js/living-dashboard.js?v=20260908-compact" defer></script>
 <script src="./js/platform-workflows.js?v=20261130-production-area1" defer></script>
 <script src="./js/manual-dimension-groups.js?v=20260919-manual-group1" defer></script>
@@ -2226,5 +2254,6 @@
 <script src="./js/workspace-layout.js?v=20261003-workspace1" defer></script>
 <script src="./js/flete-dalje.js" defer></script>
 <script src="./js/flete-dalje-clients.js" defer></script>
+<script src="./js/platform-operator.js" defer></script>
 </body>
 </html>

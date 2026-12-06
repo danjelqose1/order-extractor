@@ -394,7 +394,8 @@ def root():
 @app.get("/api/features")
 def get_frontend_features() -> Dict[str, bool]:
     """Return narrowly scoped, non-secret frontend feature flags."""
-    return {"living_dashboard": ENABLE_LIVING_DASHBOARD, "factory_agent": False, "ai_decisions": __import__("ai_decisions").enabled()}
+    return {"living_dashboard": ENABLE_LIVING_DASHBOARD, "factory_agent": False,
+            "ai_decisions": __import__("ai_decisions").enabled(), "platform_operator": platform_operator_enabled()}
 
 
 from ai_decisions_service import install as install_ai_decisions
@@ -5281,4 +5282,6 @@ def diag():
 
 # Optional private MCP endpoint; legacy routes and frontend CORS retain their behavior.
 from mcp_server import install_mcp
+from platform_operator import enabled as platform_operator_enabled, install_platform_operator
 install_mcp(app, db_module, _load_price_config, INVOICES_PATH, wake_telegram_extraction=_wake_mcp_telegram_extraction)
+install_platform_operator(app, db_module, _load_price_config, INVOICES_PATH, _ALLOWED_ORIGINS, _wake_mcp_telegram_extraction)

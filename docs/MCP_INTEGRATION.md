@@ -72,6 +72,24 @@ original file stays untouched as a migration source. Thereafter the database
 is authoritative. Do not roll back to code that only reads the old JSON file
 without first exporting the current invoice document.
 
+## Factory Assistant in Order Extractor
+
+Set `ENABLE_PLATFORM_OPERATOR=true` on the backend and configure a separate
+`PLATFORM_OPERATOR_ACCESS_KEY` with at least 32 random printable non-space characters.
+Keep `OPENAI_API_KEY` on the backend. `PLATFORM_OPERATOR_MODEL` defaults to
+`gpt-6.2-sol` unless an existing `OPENAI_AGENT_MODEL` is configured. Deploy the
+backend and site together, then open **Assistant** from the app header and
+enter the assistant access key. The browser keeps the key in memory for the
+current tab.
+
+The panel uses the same business operations as MCP. It can also observe visible
+controls and navigate the current app tab. It shows the actual proposed page
+actions for review, and approval, deletion, and production release tools always
+require a separate confirmation. **Apply routine draft changes I request** makes
+the assistant carry out routine draft and document work within that message.
+Perfect Cut stays manual. Use the normal page controls for local file selection,
+camera access, or native print dialogs.
+
 ## Tools and permissions
 
 All tools require authentication. `ORDER_EXTRACTOR_MCP_READ_ONLY=true` blocks
