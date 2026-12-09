@@ -124,7 +124,7 @@ def test_malformed_answer_is_hung_up_and_does_not_reserve_a_session():
     assert voice._pending == 0 and not voice._sessions
 
 
-def test_voice_routes_require_allowed_origin_and_existing_app_key_and_hide_errors(monkeypatch):
+def test_voice_routes_require_allowed_origin_and_existing_app_key_and_hide_errors(monkeypatch, browser_access):
     sys.path.insert(0, str(Path(__file__).parent))
     from test_smoke import _load_app
     from fastapi.testclient import TestClient

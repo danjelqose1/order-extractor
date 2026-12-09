@@ -2,6 +2,7 @@
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { mockPlatformSession } = require('./platform_access_support.cjs');
 const path = require('node:path');
 const http = require('node:http');
 const root = path.resolve(__dirname, '../docs');
@@ -28,11 +29,12 @@ const pdfOrder = { id: 12, order_number: 'P-012', order_numbers: ['P-012'], clie
     const context = await browser.newContext({ viewport: { width: 1440, height: 1024 }, colorScheme: 'light' });
     await context.addInitScript(base => localStorage.setItem('loe.apiBase', base), base);
     const page = await context.newPage(), errors = [];
+    await page.clock.setFixedTime(new Date("2026-10-18T12:00:00Z"));
     page.on('pageerror', error => errors.push(error.message));
     page.on('dialog', dialog => dialog.accept());
     await page.route('**/*', route => {
       const req = route.request(), url = new URL(req.url());
-      if (url.hostname === 'cdn.jsdelivr.net' && url.pathname.includes('pdf-lib')) return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(require.resolve('pdf-lib/dist/pdf-lib.min.js')) });
+      if (url.hostname === 'cdn.jsdelivr.net' && url.pathname.includes('pdf-lib')) return route.fulfill({ contentType: 'text/javascript', headers: {'Access-Control-Allow-Origin': '*'}, body: fs.readFileSync(require.resolve('pdf-lib/dist/pdf-lib.min.js')) });
       if (url.origin !== base) return route.fulfill({ body: '' });
       if (url.pathname === '/api/invoices') {
         if (req.method() === 'POST') {
@@ -53,6 +55,7 @@ const pdfOrder = { id: 12, order_number: 'P-012', order_numbers: ['P-012'], clie
       if (/^\/(api|orders|manual-orders|events|analysis|telegram-files|healthz)(\/|$)/.test(url.pathname)) return route.fulfill({ json: { items: [], jobs: [], counts: {}, groups: {}, files: [], rows: [] } });
       return route.continue();
     });
+    await mockPlatformSession(page, base);
     const enter = async () => {
       await page.goto(base, { waitUntil: 'networkidle' });
       await page.locator('[data-tab="invoices"]').click();

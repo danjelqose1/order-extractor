@@ -2,6 +2,7 @@
 const {chromium, webkit} = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { mockPlatformSession } = require('./platform_access_support.cjs');
 const path = require('node:path');
 const http = require('node:http');
 const root = path.resolve(__dirname, '../docs');
@@ -15,7 +16,8 @@ const panels = {
   analysis: 'tabAnalysis', settings: 'tabSettings',
 };
 async function run(engine, name, base) {
-  const browser = await engine.launch({headless: true});
+  const browser = await engine.launch({headless: true,
+    ...(name === "chromium" && process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {})});
   try {
     const context = await browser.newContext({viewport: {width: 1440, height: 1000}});
     await context.addInitScript(base => {
@@ -38,6 +40,7 @@ async function run(engine, name, base) {
       }
       return route.continue();
     });
+    await mockPlatformSession(page, base);
     await page.goto(base, {waitUntil: 'networkidle'});
     for (const tab of retired) assert.equal(await page.locator(`[data-tab="${tab}"]`).count(), 0, `${tab} navigation removed`);
     for (const id of ['tabWorkspace', 'tabBeta', 'tabFactoryAgent', 'betaTeachingBar', 'betaDecisionReasonModal']) {
@@ -93,6 +96,6 @@ async function run(engine, name, base) {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
-  try { await run(chromium, 'chromium', base); await run(webkit, 'webkit', base); }
+  try { await run(chromium, 'chromium', base); if (!process.env.CHROMIUM_ONLY) await run(webkit, 'webkit', base); }
   finally { await new Promise(resolve => server.close(resolve)); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

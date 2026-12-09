@@ -44,7 +44,7 @@ def configure(monkeypatch):
 
 
 @pytest.fixture
-def oauth_api(tmp_path, monkeypatch, signing_keys):
+def oauth_api(tmp_path, monkeypatch, signing_keys, browser_access):
     configure(monkeypatch)
     monkeypatch.setenv("DB_DIR", str(tmp_path))
     monkeypatch.setenv("ORDER_EXTRACTOR_LOAD_DOTENV", "false")
@@ -100,12 +100,17 @@ def test_public_discovery_and_authentication_challenge(oauth_api):
         response = api.client.request(method, "/mcp")
         assert response.status_code == 401
         assert 'resource_metadata="https://factory.example.test/.well-known/oauth-protected-resource/mcp"' in response.headers["WWW-Authenticate"]
+    from tests.platform_access_support import sign_in
+    sign_in(api.client)
+    assert api.client.get("/mcp").status_code == 401
+    assert api.client.get("/mcp/artifacts/123").status_code == 401
     assert api.calls == []
 
 
 def test_signed_oauth_initialize_discovery_and_read(oauth_api):
     api = oauth_api
     token = api.token({"scope":"orders:read", "permissions":["orders:read"]})
+    assert api.client.get("/orders", headers={"Authorization": "Bearer " + token}).status_code == 401
     initialized = api.rpc("initialize", dict(protocolVersion="2025-06-18", capabilities={}, clientInfo={"name":"oauth-test","version":"1"}), token)
     assert initialized.status_code == 200
     tools = api.rpc("tools/list", access_token=token).json()["result"]["tools"]

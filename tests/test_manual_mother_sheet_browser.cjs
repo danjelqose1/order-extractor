@@ -1,3 +1,4 @@
+const { mockPlatformSession } = require('./platform_access_support.cjs');
 // Run with Playwright available and the repository's Python PDF dependencies installed.
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
@@ -42,6 +43,7 @@ server.listen(0, '127.0.0.1', async () => {
       if (url.pathname === '/manual-orders') return route.fulfill({json:{items:[order], has_more:false}});
       return route.fulfill({json:{}});
     });
+    await mockPlatformSession(page);
     await page.goto(base, {waitUntil:'networkidle'});
     await page.evaluate(async () => {activateTab('manual'); await openManualOrder(31, true);});
     const before = await page.evaluate(() => JSON.stringify(manualOrdersState.rows));

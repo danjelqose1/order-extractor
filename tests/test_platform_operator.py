@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import uuid
 
 from fastapi.testclient import TestClient
+from tests.platform_access_support import sign_in
 import httpx
 from openai import OpenAI
 import pytest
@@ -18,7 +19,8 @@ HEADERS = {"Authorization": f"Bearer {TOKEN}", "Origin": "http://127.0.0.1:5500"
 
 
 @pytest.fixture
-def operator(tmp_path, monkeypatch):
+def operator(tmp_path, monkeypatch, browser_access):
+    monkeypatch.setenv("FRONTEND_ORIGINS", HEADERS["Origin"])
     monkeypatch.setenv("DB_DIR", str(tmp_path))
     monkeypatch.setenv("ORDER_EXTRACTOR_LOAD_DOTENV", "false")
     monkeypatch.setenv("ORDER_EXTRACTOR_MCP_ENABLED", "false")
@@ -31,6 +33,7 @@ def operator(tmp_path, monkeypatch):
     app = importlib.import_module("app")
     module = importlib.import_module("platform_operator")
     with TestClient(app.app) as client:
+        sign_in(client)
         yield app, module, client
 
 

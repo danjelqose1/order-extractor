@@ -393,16 +393,16 @@ def test_execute_guard_always_rejects_and_only_journals_warning(tmp_path, monkey
     assert before == _production_snapshot(db)
 
 
-def test_execute_api_returns_403_even_for_unknown_session(tmp_path, monkeypatch):
+def test_execute_api_returns_403_even_for_unknown_session(tmp_path, monkeypatch, browser_access):
     _db, _service = _load_beta_modules(tmp_path, monkeypatch)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     sys.modules.pop("app", None)
     sys.modules.pop("llm", None)
     app_module = importlib.import_module("app")
 
-    from fastapi.testclient import TestClient
+    from tests.platform_access_support import browser_client
 
-    response = TestClient(app_module.app).post(
+    response = browser_client(app_module.app).post(
         "/api/beta/sessions/999/execute",
         json={"action": "update_order_status"},
     )
@@ -411,7 +411,7 @@ def test_execute_api_returns_403_even_for_unknown_session(tmp_path, monkeypatch)
     assert "Shadow Mode only" in response.json()["detail"]
 
 
-def test_approval_api_owns_the_local_audit_identity(tmp_path, monkeypatch):
+def test_approval_api_owns_the_local_audit_identity(tmp_path, monkeypatch, browser_access):
     _db, service = _load_beta_modules(tmp_path, monkeypatch)
     shadow = service.run_shadow_session(
         "Prepare approved orders.",
@@ -423,9 +423,9 @@ def test_approval_api_owns_the_local_audit_identity(tmp_path, monkeypatch):
     sys.modules.pop("llm", None)
     app_module = importlib.import_module("app")
 
-    from fastapi.testclient import TestClient
+    from tests.platform_access_support import browser_client
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     spoofed = client.post(
         f"/api/beta/sessions/{shadow['id']}/approval",
         json={"decision": "approved", "approved_by": "spoofed-user"},

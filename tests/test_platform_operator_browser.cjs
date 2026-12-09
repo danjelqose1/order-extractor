@@ -1,10 +1,11 @@
+const { mockPlatformSession } = require('./platform_access_support.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium, webkit } = require('playwright');
 
 const root = path.resolve(__dirname, '../docs');
-const base = 'https://order-extractor-fixture.test';
+const base = 'http://127.0.0.1:5056';
 const key = 'fixture-operator-key-12345678901234567890';
 const order = { id: 7, client_name: 'Aureli', order_number: 'M-007', order_date: '2026-12-06', status: 'draft',
   manual_format: 'standard', row_count: 1, total_quantity: 2, total_area_m2: 1,
@@ -63,8 +64,8 @@ function action(page, steps, automatic = false) {
         if (stage === 2) {
           assert.equal(observation.order_id, 'manual:7');
           assert.equal(observation.editing, true);
-          const height = control(observation, /^Height (mm|cm)/);
-          return json(action(observation, [[height, /Height cm/.test(height.label) ? '68.5' : '685'],
+          const height = control(observation, /^Height (mm|cm)/i);
+          return json(action(observation, [[height, /Height cm/i.test(height.label) ? '68.5' : '685'],
             [control(observation, /^Save Changes$/), null]]));
         }
         assert.equal(updated.rows[0].height_mm, 685);
@@ -81,6 +82,7 @@ function action(page, steps, automatic = false) {
       }
       return route.fulfill({ contentType: mediaTypes[path.extname(target)] || 'application/octet-stream', body: fs.readFileSync(target) });
     });
+    await mockPlatformSession(page, base);
     await page.goto(base, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: 'Assistant', exact: true }).click();
     await page.getByLabel('Assistant access key').fill(key);

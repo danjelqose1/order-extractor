@@ -1,10 +1,8 @@
 const LOCAL_API_BASE = "http://127.0.0.1:5055";
 const RENDER_API_BASE = "https://order-extractor-kdih.onrender.com";
-const API_BASE_OVERRIDE = localStorage.getItem("loe.apiBase");
 const IS_LOCAL_FRONTEND = window.location.protocol === "file:"
   || ["127.0.0.1", "localhost", "::1"].includes(window.location.hostname);
-const API_BASE = API_BASE_OVERRIDE || (IS_LOCAL_FRONTEND ? LOCAL_API_BASE : RENDER_API_BASE);
-console.log("API_BASE:", API_BASE);
+const API_BASE = window.platformApiOrigin || (IS_LOCAL_FRONTEND ? LOCAL_API_BASE : RENDER_API_BASE);
 const LIVING_DASHBOARD_STORAGE_KEY = "extractallorder.dashboard.layout.v1";
 const LIVING_DASHBOARD_DEFAULT_LAYOUT = Object.freeze([
   Object.freeze({ id: "today-overview", x: 0, y: 0, w: 12, h: 2, collapsed: false }),
@@ -28,7 +26,7 @@ try{
 }catch{
   // Storage can be unavailable in private or restricted browser contexts.
 }
-const HISTORY_CACHE_KEY_BASE = "loe.history.cache.v1";
+const historyCacheByYear = new Map();
 const HISTORY_CACHE_LIMIT = 200;
 const DEFAULT_APPEARANCE_SETTINGS = Object.freeze({
   headerFontSize: 20,
@@ -41,7 +39,6 @@ const DEFAULT_APPEARANCE_SETTINGS = Object.freeze({
 const MOTHER_SHEET_SELECTOR = "#motherSheet, .mother-sheet";
 const ANALYSIS_MAX_DATASET_CHARS = 50000;
 const ANALYSIS_SNAPSHOT_TTL_MS = 7 * 60 * 1000;
-const ANALYSIS_SNAPSHOT_STORAGE_KEY = "loe.analysis.snapshots.v2";
 const ANALYSIS_SNAPSHOT_VERSION = 2;
 const ANALYSIS_MAX_SNAPSHOTS = 40;
 const INVOICE_PRICES_KEY = "loe.invoices.prices.v1";
@@ -2268,59 +2265,21 @@ function buildSnapshotCacheKey(filters){
   return createStableHash(normalized);
 }
 
-const analysisSnapshotRepo = {
-  map: new Map(),
-  hydrated: false,
-};
-
-function hydrateAnalysisSnapshotRepo(){
-  if (analysisSnapshotRepo.hydrated) return;
-  analysisSnapshotRepo.hydrated = true;
-  try{
-    const raw = localStorage.getItem(ANALYSIS_SNAPSHOT_STORAGE_KEY);
-    if (!raw) return;
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return;
-    parsed.forEach(entry => {
-      if (!entry || typeof entry !== "object") return;
-      if (entry.version !== ANALYSIS_SNAPSHOT_VERSION) return;
-      const key = String(entry.key || "").trim();
-      if (!key) return;
-      analysisSnapshotRepo.map.set(key, entry);
-    });
-  }catch{
-    /* ignore local cache parse failures */
-  }
-}
-
-function persistAnalysisSnapshotRepo(){
-  try{
-    const entries = Array.from(analysisSnapshotRepo.map.values())
-      .sort((a, b)=> {
-        const ta = platformTimestamp(a?.payload?.computedAt);
-        const tb = platformTimestamp(b?.payload?.computedAt);
-        return tb - ta;
-      })
-      .slice(0, ANALYSIS_MAX_SNAPSHOTS);
-    localStorage.setItem(ANALYSIS_SNAPSHOT_STORAGE_KEY, JSON.stringify(entries));
-  }catch{
-    /* ignore local cache quota failures */
-  }
-}
+const analysisSnapshotRepo = new Map();
 
 function getAnalysisSnapshot(filters){
-  hydrateAnalysisSnapshotRepo();
   const key = buildSnapshotCacheKey(filters);
-  return analysisSnapshotRepo.map.get(key) || null;
+  return analysisSnapshotRepo.get(key) || null;
 }
 
 function saveAnalysisSnapshot(snapshot){
   if (!snapshot || typeof snapshot !== "object") return;
-  hydrateAnalysisSnapshotRepo();
   const key = String(snapshot.key || "").trim();
   if (!key) return;
-  analysisSnapshotRepo.map.set(key, snapshot);
-  persistAnalysisSnapshotRepo();
+  analysisSnapshotRepo.set(key, snapshot);
+  if (analysisSnapshotRepo.size > ANALYSIS_MAX_SNAPSHOTS){
+    analysisSnapshotRepo.delete(analysisSnapshotRepo.keys().next().value);
+  }
 }
 
 function getSnapshotAgeMs(snapshot){
@@ -11346,27 +11305,15 @@ function writeHistoryYearToUrl(yearValue){
 }
 
 function getHistoryCacheKey(){
-  const yearPart = normalizeHistoryYear(historyState.year || getCurrentYearString());
-  return `${HISTORY_CACHE_KEY_BASE}.year.${yearPart}`;
+  return normalizeHistoryYear(historyState.year || getCurrentYearString());
 }
 
 function readHistoryCache(){
-  try{
-    const raw = localStorage.getItem(getHistoryCacheKey());
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  }catch{
-    return [];
-  }
+  return historyCacheByYear.get(getHistoryCacheKey()) || [];
 }
 
 function writeHistoryCache(items){
-  try{
-    localStorage.setItem(getHistoryCacheKey(), JSON.stringify(items));
-  }catch{
-    /* ignore quota errors */
-  }
+  historyCacheByYear.set(getHistoryCacheKey(), items);
 }
 
 function updateHistoryCache(newItems){
@@ -11511,6 +11458,38 @@ function workspaceFileUrl(url){
   if (/^https?:\/\//i.test(url)) return url;
   if (/^blob:/i.test(url)) return url;
   return API_BASE + url;
+}
+
+document.addEventListener("click", async event => {
+  const link = event.target.closest?.("a[href]");
+  if (!link) return;
+  const url = new URL(link.href, window.location.href);
+  if (url.origin !== new URL(API_BASE).origin ||
+      !/^\/(api\/workspace\/files|telegram-files)\/[^/]+\/download$/.test(url.pathname)) return;
+  event.preventDefault();
+  try{
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("Download unavailable.");
+    const filename = response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/i)?.[1];
+    const blob = await response.blob();
+    saveProtectedDownload(blob, link.download || filename || "Order Extractor document.pdf");
+  }catch{
+    if (url.pathname.startsWith("/telegram-files/")){
+      setTelegramFilesStatus("Unable to download the file.");
+    }else{
+      setStatusMessage("Unable to download the file.");
+    }
+  }
+});
+
+function saveProtectedDownload(blob, filename){
+  // Do not create same-origin executable document URLs from attachments.
+  const url = URL.createObjectURL(new Blob([blob], { type: "application/octet-stream" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
 const WORKSPACE_ORDER_TOKEN_RE = /\b(?:R-?)?\d{2}-\d{3,5}\b/gi;
@@ -11938,7 +11917,6 @@ function renderTelegramFiles(){
         : `Linked order #${linkedOrderId}`
       : "No linked order yet";
     const sender = file.telegram_sender_name || (file.telegram_chat_id ? `Chat ${file.telegram_chat_id}` : "Telegram");
-    const viewUrl = telegramFileUrl(file.view_url);
     const downloadUrl = telegramFileUrl(file.download_url);
     const duplicateWarning = isPossibleDuplicate
       ? `<div class="telegram-file-warning">${escapeHtml(file.duplicate_reason || "This looks like a possible duplicate. Review before creating another order.")}</div>`
@@ -11961,7 +11939,7 @@ function renderTelegramFiles(){
       </div>
       <div class="telegram-file-actions">
         <button type="button" class="btn small" data-telegram-action="view" data-id="${escapeHtml(file.id)}">View PDF</button>
-        <a class="btn small" href="${escapeHtml(downloadUrl)}" download>Download</a>
+        <a class="btn small" href="${escapeHtml(downloadUrl)}" download="${escapeHtml(file.original_filename || "")}">Download</a>
         ${isExactDuplicate && file.duplicate_of_file_id ? `<button type="button" class="btn small" data-telegram-action="view" data-id="${escapeHtml(file.duplicate_of_file_id)}">Open original</button>` : ""}
         <button type="button" class="btn small" data-telegram-action="print" data-id="${escapeHtml(file.id)}">Print</button>
 	        ${file.touched ? `<button type="button" class="btn small" disabled>Touched</button>` : `<button type="button" class="btn small" data-telegram-action="touch" data-id="${escapeHtml(file.id)}">Mark touched</button>`}
@@ -12250,9 +12228,10 @@ async function printTelegramLinkedLabels(file){
 async function printTelegramOriginalPdf(file){
   if (!file?.id) return;
   try{
-    printTelegramPdf(file);
+    if (!await printTelegramPdf(file)) return;
   }catch(printError){
-    console.warn("Telegram PDF print trigger failed", printError);
+    setTelegramFilesStatus("Unable to open the file for printing.");
+    return;
   }
   try{
     await markTelegramFilePdfPrinted(file.id);
@@ -12289,65 +12268,123 @@ function handleTelegramFileEvent(payload){
   }
 }
 
-function parseTelegramEvent(event){
+async function connectTelegramFileEvents(){
+  if (telegramFilesState.events) return;
+  telegramFilesState.events = true;
+  setTelegramLiveStatus("reconnecting", "Connecting...");
   try{
-    return JSON.parse(event.data || "{}");
-  }catch(error){
-    console.warn("Invalid Telegram event payload", error);
-    return null;
+    const response = await fetch(API_BASE + "/events/telegram-files", {
+      headers: { Accept: "text/event-stream" },
+    });
+    if (!response.ok || !response.body || !response.headers.get("Content-Type")?.startsWith("text/event-stream")){
+      throw new Error("Telegram events unavailable.");
+    }
+    if (telegramFilesState.eventReconnectPending) loadTelegramFiles();
+    telegramFilesState.eventReconnectPending = false;
+    setTelegramLiveStatus("connected", "Live");
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let pending = "";
+    try{
+      while (true){
+        const { value, done } = await reader.read();
+        if (done) break;
+        pending += decoder.decode(value, { stream: true });
+        let boundary;
+        while ((boundary = pending.indexOf("\n\n")) >= 0){
+          const frame = pending.slice(0, boundary);
+          pending = pending.slice(boundary + 2);
+          const data = frame.split("\n").find(line => line.startsWith("data: "));
+          if (data){
+            try{ handleTelegramFileEvent(JSON.parse(data.slice(6))); }
+            catch{ /* Skip malformed events and continue reading. */ }
+          }
+        }
+      }
+    }finally{
+      await reader.cancel().catch(() => {});
+    }
+  }catch{
+    setTelegramLiveStatus("reconnecting", "Reconnecting...");
+  }finally{
+    telegramFilesState.events = null;
+    telegramFilesState.eventReconnectPending = true;
+    setTimeout(connectTelegramFileEvents, 3000);
   }
 }
 
-function connectTelegramFileEvents(){
-  if (!window.EventSource || telegramFilesState.events) return;
-  const source = new EventSource(API_BASE + "/events/telegram-files");
-  telegramFilesState.events = source;
-  setTelegramLiveStatus("reconnecting", "Connecting...");
-  source.onopen = () => {
-    const shouldResync = telegramFilesState.eventReconnectPending;
-    telegramFilesState.eventReconnectPending = false;
-    setTelegramLiveStatus("connected", "Live");
-    if (shouldResync){
-      loadTelegramFiles();
-    }
-  };
-  source.onerror = () => {
-    telegramFilesState.eventReconnectPending = true;
-    setTelegramLiveStatus("reconnecting", "Reconnecting...");
-  };
-  ["telegram_file_created", "telegram_file_updated", "telegram_counts_updated"].forEach(eventName => {
-    source.addEventListener(eventName, event => {
-      handleTelegramFileEvent(parseTelegramEvent(event));
-    });
-  });
+let telegramPreviewUrl = null;
+let telegramPreviewRequest = null;
+
+async function telegramPreviewBlob(file, signal){
+  const url = new URL(telegramFileUrl(file.view_url));
+  if (url.origin !== new URL(API_BASE).origin || !/^\/telegram-files\/[^/]+\/view$/.test(url.pathname)){
+    throw new Error("Invalid preview URL.");
+  }
+  const response = await fetch(url, { signal });
+  const type = response.headers.get("Content-Type")?.split(";")[0].toLowerCase();
+  if (!response.ok || !["application/pdf", "image/png", "image/jpeg", "image/webp", "image/gif",
+    "image/bmp", "image/tiff", "image/avif", "image/heic", "image/heif"].includes(type)){
+    throw new Error("This file cannot be previewed.");
+  }
+  return response.blob();
 }
 
-function openTelegramPdf(file){
+async function openTelegramPdf(file){
   if (!file || !telegramPdfModal || !telegramPdfFrame) return;
+  closeTelegramPdf();
+  const controller = new AbortController();
+  telegramPreviewRequest = controller;
   telegramFilesState.selectedFile = file;
-  const viewUrl = telegramFileUrl(file.view_url);
-  const downloadUrl = telegramFileUrl(file.download_url);
   telegramPdfTitle.textContent = file.original_filename || "Telegram PDF";
   telegramPdfMeta.textContent = `${formatDate(file.received_at)} • ${file.telegram_sender_name || file.telegram_chat_id || "Telegram"} • ${formatFileSize(file.file_size)}`;
-  telegramPdfDownloadLink.href = downloadUrl;
-  telegramPdfFrame.src = viewUrl;
+  telegramPdfDownloadLink.href = telegramFileUrl(file.download_url);
+  telegramPdfDownloadLink.download = file.original_filename || "";
   telegramPdfModal.hidden = false;
+  try{
+    const blob = await telegramPreviewBlob(file, controller.signal);
+    if (telegramPreviewRequest !== controller) return;
+    telegramPreviewUrl = URL.createObjectURL(blob);
+    telegramPdfFrame.src = telegramPreviewUrl;
+  }catch{
+    if (telegramPreviewRequest === controller){
+      telegramPdfMeta.textContent = "Preview unavailable. You can still try downloading the file.";
+    }
+  }
 }
 
 function closeTelegramPdf(){
+  telegramPreviewRequest?.abort();
+  telegramPreviewRequest = null;
   if (telegramPdfModal) telegramPdfModal.hidden = true;
   if (telegramPdfFrame) telegramPdfFrame.removeAttribute("src");
+  if (telegramPreviewUrl) URL.revokeObjectURL(telegramPreviewUrl);
+  telegramPreviewUrl = null;
   telegramFilesState.selectedFile = null;
 }
 
-function printTelegramPdf(file){
+async function printTelegramPdf(file){
   if (!file) return false;
-  const popup = window.open(telegramFileUrl(file.view_url), "_blank", "noopener");
-  if (!popup) return false;
-  popup.addEventListener("load", () => {
-    try{ popup.focus(); popup.print(); }catch{/* browser PDF viewer may handle printing */}
-  }, { once: true });
-  return true;
+  const popup = window.open("", "_blank");
+  if (!popup){
+    setTelegramFilesStatus("Allow popups to print.");
+    return false;
+  }
+  popup.opener = null;
+  try{
+    const blob = await telegramPreviewBlob(file);
+    if (popup.closed) return false;
+    const url = URL.createObjectURL(blob);
+    popup.addEventListener("load", () => {
+      try{ popup.focus(); popup.print(); }catch{ /* The PDF viewer provides its own print control. */ }
+    }, { once: true });
+    popup.location.replace(url);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    return true;
+  }catch(error){
+    popup.close();
+    throw error;
+  }
 }
 
 async function postWorkspaceProcessOrder(identifier){
@@ -18788,7 +18825,9 @@ async function ensurePdfLib(){
   if (window.PDFLib) return;
   await new Promise((resolve, reject)=>{
     const script = document.createElement("script");
-    script.src = "https://cdn.jsdelivr.net/npm/pdf-lib/dist/pdf-lib.min.js";
+    script.src = "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js";
+    script.integrity = "sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI";
+    script.crossOrigin = "anonymous";
     script.onload = resolve;
     script.onerror = ()=> reject(new Error("Failed to load pdf-lib"));
     document.head.appendChild(script);

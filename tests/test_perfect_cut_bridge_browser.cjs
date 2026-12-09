@@ -2,13 +2,15 @@
 const { chromium, webkit } = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { mockPlatformSession } = require('./platform_access_support.cjs');
 const http = require('node:http');
 const path = require('node:path');
 const fixture = require('./fixtures/perfect_cut_order.json');
 const docs = path.resolve(__dirname,'../docs');
 const expected = 'quantity,width,height\r\n2,315,790\r\n2,365,1260\r\n2,375,390\r\n2,535,1030\r\n4,535,1240\r\n2,535,1250\r\n2,535,1280\r\n6,575,530\r\n';
 async function run(engine,name,base){
-  const browser = await engine.launch({headless:true});
+  const browser = await engine.launch({headless:true,
+    ...(name === "chromium" && process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {})});
   try{
     const page = await browser.newPage({viewport:{width:1366,height:900},acceptDownloads:true});
     const manualFixture=require('./fixtures/perfect_cut_manual_order.json');
@@ -43,6 +45,7 @@ async function run(engine,name,base){
       if(url.includes('/events/')) return route.fulfill({status:204,body:''});
       return route.fulfill({status:200,contentType:'application/json',body:'{}'});
     });
+    await mockPlatformSession(page);
     await page.goto(base,{waitUntil:'networkidle'});
     await page.locator('[data-tab="perfectcut"]').click();
     await page.locator('#bridgeAdd').click();
@@ -286,6 +289,6 @@ const server=http.createServer((req,res)=>{
 server.listen(0,'127.0.0.1',async()=>{
   try{
     const base=`http://127.0.0.1:${server.address().port}/`;
-    await run(chromium,'chromium',base); await run(webkit,'webkit',base);
+    await run(chromium,'chromium',base); if (!process.env.CHROMIUM_ONLY) await run(webkit,'webkit',base);
   }catch(error){console.error(error);process.exitCode=1;}finally{server.close();}
 });

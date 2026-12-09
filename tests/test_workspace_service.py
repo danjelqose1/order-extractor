@@ -11,7 +11,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
+from tests.platform_access_support import browser_client
+
+
+pytestmark = pytest.mark.usefixtures("browser_access")
 
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -536,7 +539,7 @@ def test_telegram_delete_linked_draft_archives_only_when_selected(tmp_path, monk
         extraction_status="extracted",
     )
     db.update_telegram_file_record(record["id"], linked_order_id=order_id)
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     response = client.delete(f"/telegram-files/{record['id']}?also_delete_linked_order=true")
 
@@ -560,7 +563,7 @@ def test_telegram_delete_linked_draft_preserves_order_when_not_selected(tmp_path
         extraction_status="extracted",
     )
     db.update_telegram_file_record(record["id"], linked_order_id=order_id)
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     response = client.delete(f"/telegram-files/{record['id']}")
 
@@ -583,7 +586,7 @@ def test_telegram_delete_preserves_approved_linked_order(tmp_path, monkeypatch):
         extraction_status="extracted",
     )
     db.update_telegram_file_record(record["id"], linked_order_id=order_id)
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     response = client.delete(f"/telegram-files/{record['id']}?also_delete_linked_order=true")
 
@@ -823,7 +826,7 @@ def test_workspace_batch_plan_route_blocks_missing_required_data(tmp_path, monke
     db, _service = _load_modules(tmp_path, monkeypatch)
     order_id = _insert_order(db, rows=[_row(dimension="", area=0)])
     app_module = importlib.import_module("app")
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     response = client.post(
         "/api/workspace/batch-plan",
@@ -844,7 +847,7 @@ def test_agent_route_delegates_clean_approved_order_to_frontend_modules(tmp_path
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post("/api/agent/workspace", json={"message": "Process order R-26-0042"})
 
     assert response.status_code == 200
@@ -858,7 +861,7 @@ def test_factory_assistant_casual_chat_redirects_to_smart_chat_without_tools(tmp
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post("/api/agent/workspace", json={"message": "hi"}).json()
 
     assert data["status"] == "ok"
@@ -877,7 +880,7 @@ def test_factory_assistant_thanks_redirects_without_tools(tmp_path, monkeypatch)
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post("/api/agent/workspace", json={"message": "thanks"}).json()
 
     assert data["status"] == "ok"
@@ -901,7 +904,7 @@ def test_smart_chat_route_calls_openai_for_casual_message(tmp_path, monkeypatch)
         "refresh": {"queue": False, "recent_files": False},
     })
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post("/api/agent/smart-chat", json={"message": "nice"}).json()
 
     assert data["status"] == "ok"
@@ -926,7 +929,7 @@ def test_smart_chat_are_you_here_lol_answers_naturally_without_process_tools(tmp
         "refresh": {"queue": False, "recent_files": False},
     })
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post("/api/agent/smart-chat", json={"message": "are you here with me lol?"}).json()
 
     assert data["status"] == "ok"
@@ -953,7 +956,7 @@ def test_smart_chat_date_question_answers_current_day_without_factory_tools(tmp_
         "cards": [],
         "refresh": {"queue": False, "recent_files": False},
     })
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post("/api/agent/smart-chat", json={"message": "what day is today btw"}).json()
 
     assert data["status"] == "ok"
@@ -971,7 +974,7 @@ def test_factory_assistant_date_question_redirects_to_smart_chat(tmp_path, monke
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post("/api/agent/workspace", json={"message": "what day is today btw"}).json()
 
     assert data["status"] == "ok"
@@ -988,7 +991,7 @@ def test_agent_route_capability_question_explains_without_processing(tmp_path, m
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post("/api/agent/workspace", json={"message": "what can you do?"}).json()
 
     assert data["status"] == "ok"
@@ -1012,7 +1015,7 @@ def test_smart_chat_explain_this_page_explains_workspace_without_process_tools(t
         "refresh": {"queue": False, "recent_files": False},
     })
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post("/api/agent/smart-chat", json={"message": "explain this page"}).json()
 
     assert data["status"] == "ok"
@@ -1035,7 +1038,7 @@ def test_smart_chat_explains_processing_workflow(tmp_path, monkeypatch):
         "refresh": {"queue": False, "recent_files": False},
     })
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post("/api/agent/smart-chat", json={"message": "how does processing work?"}).json()
 
     assert data["status"] == "ok"
@@ -1052,7 +1055,7 @@ def test_agent_route_casual_plus_process_request_processes_order(tmp_path, monke
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post("/api/agent/workspace", json={"message": "hi can you process R-25-1290"}).json()
 
     assert data["status"] == "frontend_workflow_required"
@@ -1066,7 +1069,7 @@ def test_smart_chat_production_command_redirects_to_factory_without_processing(t
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post("/api/agent/smart-chat", json={"message": "process R-25-1290"}).json()
 
     assert data["status"] == "ok"
@@ -1088,7 +1091,7 @@ def test_smart_chat_repeated_casual_questions_do_not_return_capability_pitch(tmp
         {"message": "Yep, still here with you.", "status": "ok", "actions": [], "cards": [], "refresh": {"queue": False, "recent_files": False}},
     ])
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     first = client.post("/api/agent/smart-chat", json={"message": "how are you doing"}).json()
     second = client.post("/api/agent/smart-chat", json={"message": "are you here with me lol?"}).json()
 
@@ -1104,7 +1107,7 @@ def test_agent_route_show_approved_orders_uses_read_only_queue(tmp_path, monkeyp
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post("/api/agent/workspace", json={"message": "show approved orders"}).json()
 
     assert data["status"] == "ok"
@@ -1118,7 +1121,7 @@ def test_agent_route_yes_without_pending_does_not_process(tmp_path, monkeypatch)
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post("/api/agent/workspace", json={"message": "yes", "context": {"current_page": "Workspace"}}).json()
 
     assert data["status"] == "ok"
@@ -1135,7 +1138,7 @@ def test_agent_route_continue_without_pending_does_not_process(tmp_path, monkeyp
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post("/api/agent/workspace", json={"message": "continue", "context": {"current_page": "Workspace"}}).json()
 
     assert data["status"] == "ok"
@@ -1204,7 +1207,7 @@ def test_agent_route_returns_combined_multi_order_frontend_action(tmp_path, monk
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post(
         "/api/agent/workspace",
         json={"message": "can you process order 25-1290 and 25-1190 at the same time together"},
@@ -1227,7 +1230,7 @@ def test_agent_route_combined_merge_across_orders_sets_frontend_flag(tmp_path, m
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post(
         "/api/agent/workspace",
         json={"message": "process order 25-1290 and 25-1190 together and merge across orders"},
@@ -1245,7 +1248,7 @@ def test_agent_route_combined_keep_orders_separate_sets_merge_false(tmp_path, mo
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post(
         "/api/agent/workspace",
         json={"message": "process order 25-1290 and 25-1190 together but don't mix orders"},
@@ -1262,7 +1265,7 @@ def test_agent_route_uses_context_for_process_this(tmp_path, monkeypatch):
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post(
         "/api/agent/workspace",
         json={
@@ -1288,7 +1291,7 @@ def test_agent_route_process_this_asks_when_none_selected(tmp_path, monkeypatch)
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post(
         "/api/agent/workspace",
         json={"message": "process this", "context": {"current_page": "Workspace", "selected_orders": []}},
@@ -1305,7 +1308,7 @@ def test_agent_route_uses_context_for_selected_orders_together(tmp_path, monkeyp
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post(
         "/api/agent/workspace",
         json={
@@ -1334,7 +1337,7 @@ def test_agent_route_do_these_two_together_uses_selected_orders(tmp_path, monkey
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post(
         "/api/agent/workspace",
         json={
@@ -1361,7 +1364,7 @@ def test_agent_route_uses_context_for_second_approved_order(tmp_path, monkeypatc
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post(
         "/api/agent/workspace",
         json={
@@ -1386,7 +1389,7 @@ def test_agent_route_returns_context_action_for_labels_again(tmp_path, monkeypat
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post(
         "/api/agent/workspace",
         json={
@@ -1408,7 +1411,7 @@ def test_agent_route_download_labels_again_returns_existing_context_links(tmp_pa
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post(
         "/api/agent/workspace",
         json={
@@ -1436,7 +1439,7 @@ def test_agent_route_same_as_before_reuses_last_mode_safely(tmp_path, monkeypatc
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post(
         "/api/agent/workspace",
         json={
@@ -1464,7 +1467,7 @@ def test_combined_approved_orders_stop_when_one_has_required_data_blocker(tmp_pa
     warning_id = _insert_order(db, rows=[_row(order_number="R-25-1290", dimension="", area=0)])
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     session_context = {"workspace_session_id": "session-a"}
 
     data = client.post(
@@ -1485,7 +1488,7 @@ def test_agent_route_why_did_it_stop_without_pending_action_is_clear(tmp_path, m
     _insert_order(db, rows=[_row(order_number="R-25-1290", dimension="", area=0)])
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     context = {"workspace_session_id": "why-stop"}
 
     processed = client.post("/api/agent/workspace", json={"message": "process order 25-1290", "context": context}).json()
@@ -1503,7 +1506,7 @@ def test_agent_route_why_did_it_stop_explains_last_blocked_action(tmp_path, monk
     _db, _service = _load_modules(tmp_path, monkeypatch)
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     data = client.post(
         "/api/agent/workspace",
@@ -1530,7 +1533,7 @@ def test_agent_route_what_should_i_do_next_uses_queue(tmp_path, monkeypatch):
     _insert_order(db)
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     data = client.post("/api/agent/workspace", json={"message": "what should I do next?"}).json()
 
@@ -1545,7 +1548,7 @@ def test_required_data_blocker_stops_separate_mode_before_any_processing(tmp_pat
     warning_id = _insert_order(db, rows=[_row(order_number="R-25-1290", dimension="", area=0)])
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     context = {"workspace_session_id": "session-separate"}
 
     data = client.post(
@@ -1563,7 +1566,7 @@ def test_invalid_pending_action_cannot_be_continued(tmp_path, monkeypatch):
     _db, _service = _load_modules(tmp_path, monkeypatch)
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     context = {"workspace_session_id": "session-expired"}
 
     continued = client.post(
@@ -1580,7 +1583,7 @@ def test_combined_processing_blocks_if_any_order_is_draft(tmp_path, monkeypatch)
     _insert_order(db, rows=[_row(order_number="R-25-1290", dimension="500x600")], status="draft")
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     data = client.post("/api/agent/workspace", json={"message": "process order 26-0410 and 25-1290"}).json()
 
@@ -1593,7 +1596,7 @@ def test_required_data_blocker_audit_records_blocked_not_delegated(tmp_path, mon
     _insert_order(db, rows=[_row(order_number="R-25-1290", dimension="", area=0)])
     app_module = importlib.import_module("app")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     context = {"workspace_session_id": "session-audit"}
 
     client.post("/api/agent/workspace", json={"message": "process order 25-1290", "context": context})
@@ -1679,7 +1682,7 @@ def test_agent_route_uses_agents_sdk_runner_with_trace_config(tmp_path, monkeypa
         lambda: (FakeAgent, FakeRunConfig, object, FakeRunner, fake_function_tool, None),
     )
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post("/api/agent/workspace", json={"message": "show approved orders"}).json()
 
     assert captured["runner_called"] is True
@@ -1736,7 +1739,7 @@ def test_casual_message_reaches_agents_sdk_instead_of_preclassified_fallback(tmp
         lambda: (FakeAgent, FakeRunConfig, object, FakeRunner, fake_function_tool, None),
     )
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post("/api/agent/workspace", json={"message": "hi how are you doing"}).json()
 
     assert captured["runner_called"] is True
@@ -1853,7 +1856,7 @@ def test_smart_chat_route_uses_agents_sdk_runner_for_normal_messages(tmp_path, m
         lambda: (FakeAgent, FakeRunConfig, object, FakeRunner, fake_function_tool, None),
     )
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post("/api/agent/smart-chat", json={"message": "are you smart tho?", "context": {"current_page": "Workspace"}}).json()
 
     assert captured["runner_called"] is True
@@ -1874,7 +1877,7 @@ def test_smart_chat_api_failures_are_logged_and_visible_in_dev(tmp_path, monkeyp
     _install_fake_smart_chat_sdk(monkeypatch, smart_chat, RuntimeError("model not found"))
 
     caplog.set_level(logging.INFO, logger="workspace_agents.smart_chat")
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post("/api/agent/smart-chat", json={"message": "nice"}).json()
 
     assert data["status"] == "error"
@@ -1924,7 +1927,7 @@ def test_smart_chat_sdk_normalizer_blocks_production_action_without_processing(t
         lambda: (FakeAgent, FakeRunConfig, object, FakeRunner, fake_function_tool, None),
     )
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     data = client.post("/api/agent/smart-chat", json={"message": "process R-25-1290"}).json()
 
     assert "factory assistant" in data["message"].lower()

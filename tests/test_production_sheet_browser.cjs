@@ -2,6 +2,7 @@
 const {chromium,webkit} = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { mockPlatformSession } = require('./platform_access_support.cjs');
 const path = require('node:path');
 const http = require('node:http');
 const {spawn} = require('node:child_process');
@@ -132,6 +133,7 @@ async function run(engine,name,base){
       }
       return route.fulfill({status:200,json:{}}); // Never contact deployed services.
     });
+    await mockPlatformSession(page, base);
     await page.goto(base,{waitUntil:'networkidle'});
     await page.locator('[data-tab="processing"]').click();
     assert(await page.locator('#productionSheetOpen').isDisabled());

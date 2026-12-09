@@ -1,3 +1,4 @@
+const { mockPlatformSession } = require('./platform_access_support.cjs');
 // Run with the isolated QA server described in docs/FLETE_DALJE.md.
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
@@ -17,6 +18,7 @@ const fs=require('node:fs/promises');
   return route.continue();
  });
  page.on('dialog',d=>d.accept());
+ await mockPlatformSession(page, base);
  await page.goto(base,{waitUntil:'networkidle'});
  await page.locator('[data-tab=fletedalje]').click();
  await page.locator('[data-field=number]').waitFor();

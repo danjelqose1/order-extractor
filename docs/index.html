@@ -2,20 +2,51 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; script-src 'self' https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.mjs https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.mjs; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' https://order-extractor-kdih.onrender.com http://127.0.0.1:5055; frame-src blob:; worker-src blob: https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.mjs;">
+  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="#edf1f7" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#10151d" media="(prefers-color-scheme: dark)" />
   <link rel="icon" href="data:," />
-  <title>Overview — Order Extractor</title>
+  <title>Private Platform — Order Extractor</title>
   <link rel="stylesheet" href="./css/styles.css?v=20261126-bulk-order-number">
   <link rel="stylesheet" href="./css/interface.css?v=20261004-tables1" media="screen">
   <link rel="stylesheet" href="./css/invoices.css?v=20261017-invoices1" media="screen">
 <link rel="stylesheet" href="./css/ai-decisions.css">
   <link rel="stylesheet" href="./css/flete-dalje.css">
   <link rel="stylesheet" href="./css/platform-operator.css" media="screen">
+  <link rel="stylesheet" href="./css/platform-access.css">
+  <script src="./js/platform-access.js" defer></script>
 </head>
-<body>
+<body class="platform-locked">
+  <main class="platform-access" id="platformAccess">
+    <section class="platform-access-card" aria-labelledby="platformAccessTitle">
+      <div class="sidebar-logo platform-access-logo" aria-hidden="true">OE</div>
+      <h1 id="platformAccessTitle">Order Extractor</h1>
+      <p class="platform-access-subtitle">Private Platform</p>
+      <p class="platform-access-status" id="platformAccessStatus" role="status">
+        <span class="platform-access-spinner" aria-hidden="true"></span>
+        <span id="platformAccessStatusText">Checking access…</span>
+      </p>
+      <form id="platformAccessForm" hidden autocomplete="off">
+        <label for="platformAccessCode">Access code</label>
+        <div class="platform-access-field">
+          <input id="platformAccessCode" type="password" required maxlength="1024"
+            autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="platformAccessError"
+            placeholder="Enter your access code">
+          <button class="platform-access-toggle" id="platformAccessToggle" type="button"
+            aria-label="Show access code">Show</button>
+        </div>
+        <button class="platform-access-primary" id="platformAccessSubmit" type="submit">Unlock Platform</button>
+      </form>
+      <p class="platform-access-error" id="platformAccessError" role="alert"></p>
+      <button class="platform-access-primary" id="platformAccessRetry" type="button" hidden>Try again</button>
+      <noscript><p>Enable JavaScript to unlock Order Extractor.</p></noscript>
+    </section>
+  </main>
+
+  <template id="platformContent">
   <svg class="icon-sprite" aria-hidden="true">
     <symbol id="icon-dashboard" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v10h-6zM4 14h6v6H4zM14 18h6v2h-6z"/></symbol>
     <symbol id="icon-workspace" viewBox="0 0 24 24"><path d="M9 4h6l1.4 2H20a2 2 0 0 1 2 2v9.5A2.5 2.5 0 0 1 19.5 20h-15A2.5 2.5 0 0 1 2 17.5V8a2 2 0 0 1 2-2h3.6L9 4Zm1.1 2-.7 1h5.2l-.7-1h-3.8ZM4 10v7.5c0 .3.2.5.5.5h15a.5.5 0 0 0 .5-.5V10H4Z"/></symbol>
@@ -2241,10 +2272,12 @@
     <p id="platformOperatorStatus" class="platform-operator-status muted" role="status" hidden></p>
   </aside>
 
+  </template>
+  <template id="platformScripts">
 <script src="./js/living-dashboard.js?v=20260908-compact" defer></script>
 <script src="./js/platform-workflows.js?v=20261130-production-area1" defer></script>
 <script src="./js/manual-dimension-groups.js?v=20260919-manual-group1" defer></script>
-<script src="./js/app.js?v=20261130-production-area1" defer></script>
+<script src="./js/app.js?v=platform-access1" defer></script>
 <script src="./js/ai-decisions.js" defer></script>
 <script src="./js/invoice-workspace.js?v=20261017-invoices1" defer></script>
 <script src="./js/invoice-pdf.js?v=20261017-invoices1" defer></script>
@@ -2255,5 +2288,6 @@
 <script src="./js/flete-dalje.js" defer></script>
 <script src="./js/flete-dalje-clients.js" defer></script>
 <script src="./js/platform-operator.js" defer></script>
+  </template>
 </body>
 </html>

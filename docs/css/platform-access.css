@@ -1,0 +1,154 @@
+.platform-access[hidden],
+.platform-access [hidden],
+body.platform-locked > :not(#platformAccess) {
+  display: none !important;
+}
+
+body.platform-locked {
+  display: block;
+  margin: 0;
+  padding: 0;
+}
+
+.platform-access {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 24px;
+  background: radial-gradient(ellipse at top, var(--primary-soft), transparent 65%), var(--bg);
+}
+
+.platform-access-card {
+  width: min(100%, 420px);
+  padding: clamp(24px, 7vw, 40px);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--card);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.platform-access .platform-access-logo {
+  width: 52px;
+  height: 52px;
+  margin-bottom: 22px;
+  border-radius: 12px;
+  font-size: 17px;
+}
+
+.platform-access h1 {
+  margin: 0;
+  font-size: clamp(25px, 6vw, 30px);
+  line-height: 1.2;
+  letter-spacing: -.035em;
+}
+
+.platform-access-subtitle {
+  margin: 6px 0 28px;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.platform-access form {
+  display: grid;
+  gap: 9px;
+}
+
+.platform-access label {
+  font-weight: 650;
+  font-size: 14px;
+}
+
+.platform-access-field {
+  position: relative;
+}
+
+.platform-access-field input {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 76px 10px 13px;
+  border: 1px solid var(--border-dark);
+  border-radius: 8px;
+  background: var(--field-bg);
+  color: var(--text);
+  font-size: 16px;
+}
+
+.platform-access-toggle {
+  position: absolute;
+  inset: 2px 3px 2px auto;
+  min-width: 62px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--primary);
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.platform-access-primary {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 10px;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--primary-fill);
+  color: white;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.platform-access-primary:hover:not(:disabled) {
+  background: var(--primary-fill-hover);
+}
+
+.platform-access :focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+
+.platform-access-primary:disabled {
+  opacity: .7;
+  cursor: wait;
+}
+
+.platform-access-error {
+  margin: 12px 0 0;
+  color: var(--danger);
+  font-size: 14px;
+}
+
+.platform-access-error:empty {
+  margin: 0;
+}
+
+.platform-access-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.platform-access-spinner {
+  width: 17px;
+  height: 17px;
+  border: 2px solid var(--border);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: platform-access-spin .75s linear infinite;
+}
+
+@keyframes platform-access-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .platform-access-spinner { animation: none; }
+}

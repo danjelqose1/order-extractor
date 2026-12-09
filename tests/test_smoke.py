@@ -9,7 +9,12 @@ import types
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import pytest
 from fastapi.testclient import TestClient
+from tests.platform_access_support import browser_client, telegram_headers
+
+
+pytestmark = pytest.mark.usefixtures("browser_access")
 
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -306,7 +311,7 @@ def test_text_pdf_extracts_rows(monkeypatch):
         "file_path": "/tmp/stored.pdf",
         "file_size": len(raw_bytes),
     }
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post(
         "/extract_pdf",
         files={"file": ("text-order.pdf", b"%PDF-1.7\ntext-pdf", "application/pdf")},
@@ -347,7 +352,7 @@ def test_keli_pdf_uses_correlated_document_as_order_number(monkeypatch):
         ]
     )
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post(
         "/extract_pdf",
         files={"file": ("keli-order.pdf", b"%PDF-1.7\nkeli", "application/pdf")},
@@ -386,7 +391,7 @@ def test_invoice_ai_glass_match_route_keeps_api_key_on_backend(monkeypatch):
         return "33.1Satinato"
 
     app_module.match_invoice_glass_type = _match
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     response = client.post(
         "/api/invoices/ai/glass-match",
@@ -410,7 +415,7 @@ def test_production_sheet_routes_are_presentation_only_and_use_server_client(mon
     monkeypatch.setattr(app_module, "APP_KEY", None)
     source = {"text":"Mother Sheet – Orders: R-26-0883\n4F\n[Order R-26-0883]\n1 – 400 × 1200 × 2",
               "glass_headers":["4F"], "order_headers":["[Order R-26-0883]"], "row_count":1,"piece_count":2}
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     result = client.post("/api/production-sheets/preview", json={"source":source})
     assert result.status_code == 200 and result.json()["copies"] == 2
     assert result.json()["sheet_count"] == 1
@@ -435,6 +440,7 @@ def test_production_sheet_routes_honor_app_access_and_keep_ai_failures_recoverab
     response = client.post("/api/production-sheets/preview",json={"source":source},headers={"X-App-Key":"test-app-key"})
     assert response.status_code == 200
     app_module.APP_KEY = None
+    client = browser_client(app_module.app)
     app_module.suggest_sheet = lambda *_args: (_ for _ in ()).throw(TimeoutError())
     response = client.post("/api/production-sheets/ai",json={"source":source,"instruction":"Choose layout","images":["fixture"],
         "rendered":{"layout":"cuttable","columns":1,"orientation":"landscape","pages_per_copy":1,"sheet_count":1,"sampled_pages":[1]}})
@@ -451,7 +457,7 @@ def test_production_sheet_ai_timeout_is_specific_and_does_not_expose_upstream_de
     app_module.suggest_sheet = lambda *_args: (_ for _ in ()).throw(error)
     app_module.similar_sheets = lambda *_: []
     source = {"text":"Mother Sheet\n4F\n1 – 400 × 1200 × 2", "glass_headers":["4F"],"row_count":1,"piece_count":2}
-    response = TestClient(app_module.app).post("/api/production-sheets/ai",json={"source":source,"instruction":"Larger text","images":["fixture"],
+    response = browser_client(app_module.app).post("/api/production-sheets/ai",json={"source":source,"instruction":"Larger text","images":["fixture"],
         "rendered":{"layout":"cuttable","columns":1,"orientation":"landscape","pages_per_copy":1,"sheet_count":1,"sampled_pages":[1]}})
     assert response.status_code == 504
     assert "too long" in response.json()["detail"] and "current sheet" in response.json()["detail"]
@@ -472,7 +478,7 @@ def test_invoice_ai_line_analysis_route_returns_validated_result(monkeypatch):
     }
     app_module.get_client = lambda: object()
     app_module.analyze_invoice_line = lambda client, **kwargs: expected
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     response = client.post(
         "/api/invoices/ai/analyze-line",
@@ -524,7 +530,7 @@ def test_analysis_summary_route_returns_server_computed_snapshot(monkeypatch):
         ]
 
     app_module.get_analysis_orders = _analysis_orders
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.get(
         "/analysis/summary",
         params={
@@ -654,7 +660,7 @@ def test_scanned_pdf_extracts_rows(monkeypatch):
         ],
         warnings=["visual_parse_note: scanned image style PDF"],
     )
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post(
         "/extract_pdf",
         files={"file": ("scan-order.pdf", b"%PDF-1.7\nscan-pdf", "application/pdf")},
@@ -681,7 +687,7 @@ def test_invalid_rows_are_flagged(monkeypatch):
             }
         ]
     )
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post(
         "/extract_pdf",
         files={"file": ("invalid-order.pdf", b"%PDF-1.7\ninvalid", "application/pdf")},
@@ -735,7 +741,7 @@ def test_pdf_missing_dimension_is_recovered_before_saving_draft_and_keeps_raw_re
         }
 
     app_module.ocr_fallback_row_repair = _fake_ocr_fallback
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post(
         "/extract_pdf",
         files={"file": ("missing-dimension.pdf", b"%PDF-1.7\nmissing-dimension", "application/pdf")},
@@ -818,7 +824,7 @@ def test_extraction_removes_dimension_from_type_once(monkeypatch):
         ],
         warnings=["duplicate warning", "duplicate warning"],
     )
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post(
         "/extract_pdf",
         files={"file": ("dimension-type.pdf", b"%PDF-1.7\ndimension-type", "application/pdf")},
@@ -854,7 +860,7 @@ def test_approved_orders_not_overwritten(monkeypatch):
         ]
     )
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post(
         "/extract_pdf",
         files={"file": ("approved-check.pdf", b"%PDF-1.7\napproved", "application/pdf")},
@@ -908,9 +914,10 @@ def test_telegram_pdf_document_extracts_as_draft_with_metadata(monkeypatch, tmp_
     app_module._store_telegram_file = _store
     app_module._safe_telegram_file_path = lambda record: Path(record["file_path"])
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post(
         "/webhook/telegram",
+        headers=telegram_headers(),
         json={
             "update_id": 1,
             "message": {
@@ -1009,9 +1016,10 @@ def test_telegram_photo_uses_largest_image(monkeypatch, tmp_path):
     app_module._store_telegram_file = _store
     app_module._safe_telegram_file_path = lambda record: Path(record["file_path"])
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post(
         "/webhook/telegram",
+        headers=telegram_headers(),
         json={
             "message": {
                 "message_id": 43,
@@ -1041,10 +1049,11 @@ def test_telegram_photo_uses_largest_image(monkeypatch, tmp_path):
 
 def test_telegram_text_message_is_ignored(monkeypatch):
     app_module, calls = _load_app(monkeypatch, legacy_enabled="false")
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     response = client.post(
         "/webhook/telegram",
+        headers=telegram_headers(),
         json={"message": {"message_id": 44, "chat": {"id": 1}, "text": "hello"}},
     )
 
@@ -1058,10 +1067,11 @@ def test_telegram_missing_token_is_durably_accepted_for_background_failure(monke
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
     enqueued: List[int] = []
     app_module._enqueue_telegram_extraction = lambda file_id: enqueued.append(int(file_id)) or True
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     response = client.post(
         "/webhook/telegram",
+        headers=telegram_headers(),
         json={
             "message": {
                 "message_id": 45,
@@ -1086,7 +1096,7 @@ def test_telegram_webhook_secret_is_validated(monkeypatch):
     app_module, calls = _load_app(monkeypatch, legacy_enabled="false")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "telegram-test-token")
     monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", "expected-secret")
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     response = client.post(
         "/webhook/telegram",
@@ -1112,7 +1122,7 @@ def test_telegram_webhook_secret_is_validated(monkeypatch):
 def test_awa_summary_timeline_and_suggestions_load(monkeypatch):
     app_module, _calls = _load_app(monkeypatch, legacy_enabled="false")
     _install_fake_workspace_service(monkeypatch)
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     summary = client.get("/api/awa/summary")
     timeline = client.get("/api/awa/timeline")
@@ -1130,7 +1140,7 @@ def test_awa_summary_timeline_and_suggestions_load(monkeypatch):
 def test_awa_explain_reject_and_approve_are_supervised(monkeypatch):
     app_module, _calls = _load_app(monkeypatch, legacy_enabled="false")
     _install_fake_workspace_service(monkeypatch)
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     action_id = client.get("/api/awa/suggestions").json()["items"][0]["id"]
 
     explain = client.post("/api/awa/explain", json={"action_id": action_id})
@@ -1177,9 +1187,10 @@ def test_telegram_pdf_extraction_failure_still_stores_file(monkeypatch, tmp_path
     app_module._store_telegram_file = _store
     app_module._safe_telegram_file_path = lambda record: Path(record["file_path"])
 
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post(
         "/webhook/telegram",
+        headers=telegram_headers(),
         json={
             "message": {
                 "message_id": 48,
@@ -1225,10 +1236,11 @@ def test_telegram_file_size_limit(monkeypatch):
         replies.append(text)
 
     app_module._telegram_reply = _reply
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     response = client.post(
         "/webhook/telegram",
+        headers=telegram_headers(),
         json={
             "message": {
                 "message_id": 46,
@@ -1258,9 +1270,10 @@ def test_telegram_unsupported_document_replies_cleanly(monkeypatch):
         replies.append(text)
 
     app_module._telegram_reply = _reply
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post(
         "/webhook/telegram",
+        headers=telegram_headers(),
         json={
             "message": {
                 "message_id": 47,
@@ -1294,7 +1307,7 @@ def test_telegram_file_view_download_and_path_traversal(monkeypatch, tmp_path):
         "file_path": stored["file_path"],
         "mime_type": "application/pdf",
     }
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     view = client.get("/telegram-files/1/view")
     download = client.get("/telegram-files/1/download")
@@ -1344,7 +1357,7 @@ def test_telegram_files_list_and_touch_status(monkeypatch):
         "processing_count": 0,
         "failed_count": 0,
     }
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     listed = client.get("/telegram-files")
     assert listed.status_code == 200
@@ -1382,7 +1395,7 @@ def test_telegram_handling_step_endpoints_return_updated_file(monkeypatch):
         "extraction_status": "extracted",
         "touched": False,
     }
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     labels = client.post("/telegram-files/7/mark-labels-printed")
     assert labels.status_code == 200
@@ -1397,7 +1410,7 @@ def test_telegram_handling_step_endpoints_return_updated_file(monkeypatch):
 
 def test_telegram_pdf_printed_endpoint_returns_updated_file(monkeypatch):
     app_module, calls = _load_app(monkeypatch, legacy_enabled="false")
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     response = client.post("/telegram-files/7/mark-pdf-printed")
 
@@ -1419,7 +1432,7 @@ def test_telegram_handling_step_endpoint_rejects_unlinked_file(monkeypatch):
         "extraction_status": "received",
         "touched": False,
     }
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     response = client.post("/telegram-files/7/mark-labels-printed")
     assert response.status_code == 409
@@ -1435,7 +1448,7 @@ def test_telegram_file_delete_endpoint_soft_deletes_and_archives_linked_draft(mo
         "extraction_status": "extracted",
         "touched": False,
     }
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     response = client.delete("/telegram-files/7?also_delete_linked_order=true")
     assert response.status_code == 200
@@ -1456,7 +1469,7 @@ def test_telegram_file_delete_endpoint_preserves_approved_linked_order(monkeypat
         "extraction_status": "extracted",
         "touched": False,
     }
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     response = client.delete("/telegram-files/7?also_delete_linked_order=true")
     assert response.status_code == 200
@@ -1517,7 +1530,7 @@ def test_telegram_duplicate_webhook_reuses_existing_queue_record(monkeypatch):
     app_module._enqueue_telegram_extraction = lambda file_id: (
         False if int(file_id) in enqueued else (enqueued.add(int(file_id)) or True)
     )
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     payload = {
         "update_id": 8001,
@@ -1532,8 +1545,8 @@ def test_telegram_duplicate_webhook_reuses_existing_queue_record(monkeypatch):
             },
         },
     }
-    first = client.post("/webhook/telegram", json=payload)
-    response = client.post("/webhook/telegram", json=payload)
+    first = client.post("/webhook/telegram", headers=telegram_headers(), json=payload)
+    response = client.post("/webhook/telegram", headers=telegram_headers(), json=payload)
 
     assert first.status_code == 200
     assert first.json()["status"] == "queued"
@@ -1581,10 +1594,11 @@ def test_telegram_exact_file_duplicate_is_preserved_but_not_extracted(monkeypatc
         return {"id": 12, "extraction_status": "extracted"}
 
     app_module.find_telegram_file_by_sha256 = _find_by_sha
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     response = client.post(
         "/webhook/telegram",
+        headers=telegram_headers(),
         json={
             "message": {
                 "message_id": 43,
@@ -1648,10 +1662,11 @@ def test_telegram_same_filename_different_hash_queues_extraction(monkeypatch, tm
 
     app_module._store_telegram_file = _store
     app_module._safe_telegram_file_path = lambda record: Path(record["file_path"])
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     response = client.post(
         "/webhook/telegram",
+        headers=telegram_headers(),
         json={
             "message": {
                 "message_id": 44,
@@ -1792,7 +1807,7 @@ def test_approve_payload_client_name_is_passed_to_save(monkeypatch):
         }
 
     app_module.update_order_rows = _update_order_rows
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post(
         "/orders/12/approve",
         json={"rows": [row], "client_name": "DEDA PALLATI VAZHDIM FAZA 3"},
@@ -1831,7 +1846,7 @@ def test_approve_preserves_operator_confirmed_two_digit_dimension(monkeypatch):
         }
 
     app_module.update_order_rows = _update_order_rows
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     response = client.post("/orders/12/approve", json={"rows": [row]})
 
@@ -1868,7 +1883,7 @@ def test_approve_manual_override_ignores_ocr_repair_metadata(monkeypatch):
         }
 
     app_module.update_order_rows = _update_order_rows
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post(
         "/orders/12/approve",
         json={
@@ -1922,7 +1937,7 @@ def test_approve_legacy_client_payload_is_normalized(monkeypatch):
         }
 
     app_module.update_order_rows = _update_order_rows
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     response = client.post("/orders/12/approve", json={"rows": [row], "client": "Legacy Client"})
     assert response.status_code == 200
@@ -1945,7 +1960,7 @@ def test_legacy_ocr_not_called_when_disabled(monkeypatch):
         return {}
 
     app_module._extract_pdf_via_legacy_ocr = _legacy
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post(
         "/extract_pdf",
         files={"file": ("failure.pdf", b"%PDF-1.7\nfailure", "application/pdf")},
@@ -1965,7 +1980,7 @@ def test_order_delete_rejects_non_draft(monkeypatch):
         "status": "approved",
     }
     app_module.delete_order = lambda order_id: delete_calls.append(order_id) or True
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     response = client.delete("/orders/12")
 
@@ -1988,7 +2003,7 @@ def test_reopen_approved_order_endpoint_returns_reviewed_order_and_revision(monk
         }
 
     app_module.reopen_order_for_correction = _reopen
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post(
         "/orders/12/reopen",
         json={"reason": "Missing dimension found in preflight"},
@@ -2010,7 +2025,7 @@ def test_reopen_order_endpoint_rejects_nonapproved_stage(monkeypatch):
         )
 
     app_module.reopen_order_for_correction = _reject
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post("/orders/12/reopen", json={"reason": "Late correction request"})
 
     assert response.status_code == 409
@@ -2025,7 +2040,7 @@ def test_order_delete_allows_draft(monkeypatch):
         "status": "draft",
     }
     app_module.delete_order = lambda order_id: delete_calls.append(order_id) or True
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
 
     response = client.delete("/orders/12")
 
@@ -2044,7 +2059,7 @@ def test_order_and_row_review_ignore_similarity_but_keep_invalid_fields(monkeypa
     ]
     reviewed = app_module._with_extraction_diagnostics(rows)
     assert all(row["diagnostics"]["severity"] == "ok" for row in reviewed)
-    client = TestClient(app_module.app)
+    client = browser_client(app_module.app)
     response = client.post("/api/extraction/diagnose-row", json={
         "row": rows[0], "order_context": {"order_rows": rows},
     })

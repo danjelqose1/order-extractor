@@ -16,6 +16,7 @@ from sqlalchemy.exc import OperationalError
 
 import anyio
 from pydantic import ValidationError
+from starlette._utils import get_route_path
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
@@ -99,7 +100,10 @@ class AuthBoundary:
         self.limits = Limits()
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or not (scope["path"] == "/mcp" or scope["path"].startswith("/mcp/")):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        path = get_route_path(scope)
+        if path != "/mcp" and not path.startswith("/mcp/"):
             return await self.app(scope, receive, send)
         rid = str(uuid.uuid4())
         headers = {k.lower(): v for k, v in scope.get("headers", [])}
@@ -107,7 +111,7 @@ class AuthBoundary:
         supplied = authorization[7:] if authorization.lower().startswith("bearer ") else ""
         try:
             identity = await self.authentication.authenticate(supplied)
-            if scope["path"].startswith("/mcp/artifacts/"):
+            if path.startswith("/mcp/artifacts/"):
                 require_scopes(identity, (READ_SCOPE,))
         except AuthenticationError as exc:
             error_headers = {"Cache-Control": "no-store"}

@@ -5,6 +5,7 @@ import sys
 import subprocess
 
 from fastapi.testclient import TestClient
+from tests.platform_access_support import sign_in
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_smoke import _load_app
@@ -14,7 +15,7 @@ def test_retired_agent_startup_without_credentials_preserves_health(tmp_path):
     root = Path(__file__).resolve().parents[1]
     environment = dict(os.environ, ORDER_EXTRACTOR_LOAD_DOTENV="false", DB_DIR=str(tmp_path),
                        ENABLE_FACTORY_AGENT="true", OPENAI_API_KEY="", APP_KEY="", FACTORY_AGENT_ACCESS_KEY="",
-                       ORDER_EXTRACTOR_MCP_ENABLED="false")
+                       ORDER_EXTRACTOR_MCP_ENABLED="false", PLATFORM_ACCESS_CODE="", PLATFORM_SESSION_SECRET="")
     script = '''
 import sys
 sys.path.insert(0, 'backend')
@@ -24,8 +25,8 @@ import llm
 with TestClient(app) as client:
     assert client.get('/healthz').json() == {'ok': True}
     response = client.get('/api/factory-agent/config')
-    assert response.status_code == 404
-    assert client.get('/api/features').json()['factory_agent'] is False
+    assert response.status_code == 503
+    assert client.get('/api/features').status_code == 503
     assert app.state.factory_agent.store is None
 try:
     llm.get_client()
@@ -39,7 +40,7 @@ else:
     assert result.returncode == 0, result.stderr
 
 
-def test_default_off_adds_no_resources_and_preserves_health(monkeypatch, tmp_path):
+def test_default_off_adds_no_resources_and_preserves_health(monkeypatch, tmp_path, browser_access):
     monkeypatch.setenv("ORDER_EXTRACTOR_LOAD_DOTENV", "false")
     monkeypatch.setenv("DB_DIR", str(tmp_path))
     monkeypatch.delenv("ENABLE_FACTORY_AGENT", raising=False)
@@ -48,6 +49,7 @@ def test_default_off_adds_no_resources_and_preserves_health(monkeypatch, tmp_pat
     # Keep retired Factory Agent cleanup while excluding that worker only.
     app_module.app.router.on_startup.remove(app_module.load_workspace_agent_modules)
     with TestClient(app_module.app) as client:
+        sign_in(client)
         assert client.get("/healthz").json() == {"ok": True}
         assert client.get("/api/features").json()["factory_agent"] is False
         assert client.get("/api/features").json()["living_dashboard"] is False
@@ -57,7 +59,7 @@ def test_default_off_adds_no_resources_and_preserves_health(monkeypatch, tmp_pat
     assert not any(calls.values())
 
 
-def test_dedicated_beta_key_preserves_legacy_unauthenticated_routes(monkeypatch, tmp_path):
+def test_dedicated_beta_key_cannot_grant_platform_access(monkeypatch, tmp_path, browser_access):
     dedicated = "isolated-beta-operator-test-secret-1234"
     monkeypatch.setenv("ORDER_EXTRACTOR_LOAD_DOTENV", "false")
     monkeypatch.setenv("DB_DIR", str(tmp_path))
@@ -70,12 +72,14 @@ def test_dedicated_beta_key_preserves_legacy_unauthenticated_routes(monkeypatch,
               "row_count": 1, "piece_count": 2}
     with TestClient(app_module.app) as client:
         assert app_module.APP_KEY is None
-        assert client.get("/api/factory-agent/config").status_code == 404
+        assert client.get("/api/factory-agent/config").status_code == 401
         response = client.get("/api/factory-agent/config", headers={"X-App-Key": dedicated})
-        assert response.status_code == 404
+        assert response.status_code == 401
+        sign_in(client)
+        assert client.get("/api/factory-agent/config").status_code == 404
         assert client.get("/api/features").json()["factory_agent"] is False
         assert client.post("/api/factory-agent/sessions", json={}, headers={"X-App-Key": dedicated}).status_code == 404
-        # The dedicated key must not accidentally enable the legacy global gate.
+        # A signed-in browser can still use the production sheet.
         assert client.post("/api/production-sheets/preview", json={"source": source}).status_code == 200
     assert not any(calls.values())
 

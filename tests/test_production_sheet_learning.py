@@ -168,7 +168,7 @@ def test_last_fitting_ai_result_survives_a_later_bad_proposal():
     assert result["response_id"] == "response-1"
 
 
-def test_feedback_and_agent_routes_use_existing_auth_and_hide_internal_errors(monkeypatch):
+def test_feedback_and_agent_routes_use_existing_auth_and_hide_internal_errors(monkeypatch, browser_access):
     sys.path.insert(0, str(Path(__file__).parent))
     from test_smoke import _load_app
     from fastapi.testclient import TestClient

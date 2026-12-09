@@ -21,7 +21,7 @@ TOKEN = "local-test-only-not-a-secret-0123456789"
 
 
 @pytest.fixture
-def api(tmp_path, monkeypatch):
+def api(tmp_path, monkeypatch, browser_access):
     monkeypatch.setenv("DB_DIR", str(tmp_path))
     monkeypatch.setenv("ORDER_EXTRACTOR_LOAD_DOTENV", "false")
     monkeypatch.setenv("ORDER_EXTRACTOR_MCP_ENABLED", "true")
@@ -370,6 +370,9 @@ def test_invoice_shared_engine_and_api_store(api):
     assert invoice["invoice"]["calculated"]["area"] == 2
     assert invoice["invoice"]["calculated"]["total"] == 7000
     assert call("create_invoice_draft",args)["invoice_id"] == invoice["invoice_id"]
+    assert client.get("/api/invoices").status_code == 401
+    from tests.platform_access_support import sign_in
+    sign_in(client)
     jobs=client.get("/api/invoices").json()["jobs"]
     assert len(jobs)==1 and jobs[0]["id"]==invoice["invoice_id"]
 
@@ -395,6 +398,8 @@ def test_pdf_existing_validation_and_processing(api):
 
 def test_bulk_extracted_order_number_preserves_source_and_flows_into_documents(api):
     module, client, _, call, headers = api
+    from tests.platform_access_support import sign_in
+    sign_in(client)
     db = module.db_module
     original_number, new_number = "26-0184", "R-26-0929"
     source_text = f"KELI\nOrdine di vetro {original_number}\nDocumento correlato {new_number}"

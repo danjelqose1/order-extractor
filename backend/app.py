@@ -26,6 +26,7 @@ if PROJECT_ROOT not in sys.path:
 from fastapi import FastAPI, HTTPException, Header, UploadFile, File, Form, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
+from platform_access import PlatformAccess, matches_secret
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from schema import ExtractionResult, Row
 from llm import (
@@ -135,7 +136,6 @@ DATA_DIR = Path(os.getenv("DB_DIR", "data"))
 PRICE_CONFIG_PATH = DATA_DIR / "price-config.json"
 INVOICES_PATH = DATA_DIR / "invoices.json"
 
-FRONTEND_ORIGIN = os.getenv("FRONTEND_ORIGIN", "*")
 APP_KEY = os.getenv("APP_KEY")  # optional shared secret
 EXTRACTION_MODEL = os.getenv("EXTRACTION_MODEL", "gpt-6-sol")
 LEGACY_OCR_ENABLED = os.getenv("LEGACY_OCR_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
@@ -360,30 +360,12 @@ def _save_invoices(data: Dict[str, Any]) -> Dict[str, Any]:
 
 app = FastAPI(title="LLM Order Extractor (Local)", version="1.0.0")
 
-# Configure CORS: accept comma‑separated FRONTEND_ORIGINS; fall back to safe defaults
-_frontend_origins_env = os.getenv("FRONTEND_ORIGINS") or os.getenv("FRONTEND_ORIGIN")
-if _frontend_origins_env:
-    _ALLOWED_ORIGINS = [o.strip() for o in _frontend_origins_env.split(",") if o.strip()]
-else:
-    _ALLOWED_ORIGINS = [
-        "https://danjelqose1.github.io",               # GitHub Pages frontend
-        "https://order-extractor-kdih.onrender.com",   # Backend self-origin
-        "http://localhost:5055",                       # Local backend
-        "http://127.0.0.1:5055",                       # Local backend
-        "http://localhost:5500",                       # Local frontend (VS Code Live Server)
-        "http://127.0.0.1:5500",                       # Local frontend (Python http.server)
-        "null",                                        # file:// origin for local testing
-    ]
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_ALLOWED_ORIGINS,
-    allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?$",
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["X-Manual-Dimension-Grouping", "X-Manual-Mother-Sheet-Layout"],
-)
+# Use explicit origins. Add local origins in the development environment.
+_frontend_origins_env = os.getenv("FRONTEND_ORIGINS") or os.getenv("FRONTEND_ORIGIN") or "https://danjelqose1.github.io"
+_ALLOWED_ORIGINS = [
+    origin for item in _frontend_origins_env.split(",")
+    if (origin := item.strip()) and re.fullmatch(r"https?://[A-Za-z0-9.-]+(?::[0-9]+)?", origin)
+]
 
 # Root route for basic health/info, quiets 404s on /
 @app.get("/")
@@ -1535,8 +1517,8 @@ def healthz():
 
 
 @app.post("/api/production-sheets/preview")
-def production_sheet_preview(payload: SheetRequest, x_app_key: Optional[str] = Header(default=None)):
-    if APP_KEY and x_app_key != APP_KEY:
+def production_sheet_preview(payload: SheetRequest, request: Request, x_app_key: Optional[str] = Header(default=None)):
+    if APP_KEY and not _platform_or_app_key(request, x_app_key):
         raise HTTPException(status_code=401, detail="Unauthorized")
     try:
         return render_sheet(payload)
@@ -1545,8 +1527,8 @@ def production_sheet_preview(payload: SheetRequest, x_app_key: Optional[str] = H
 
 
 @app.post("/api/production-sheets/ai")
-def production_sheet_ai(payload: SheetAIRequest, x_app_key: Optional[str] = Header(default=None)):
-    if APP_KEY and x_app_key != APP_KEY:
+def production_sheet_ai(payload: SheetAIRequest, request: Request, x_app_key: Optional[str] = Header(default=None)):
+    if APP_KEY and not _platform_or_app_key(request, x_app_key):
         raise HTTPException(status_code=401, detail="Unauthorized")
     started = time.monotonic()
     try:
@@ -1564,8 +1546,8 @@ def production_sheet_ai(payload: SheetAIRequest, x_app_key: Optional[str] = Head
 
 
 @app.post("/api/production-sheets/feedback")
-def production_sheet_feedback(payload: SheetFeedbackRequest, x_app_key: Optional[str] = Header(default=None)):
-    if APP_KEY and x_app_key != APP_KEY:
+def production_sheet_feedback(payload: SheetFeedbackRequest, request: Request, x_app_key: Optional[str] = Header(default=None)):
+    if APP_KEY and not _platform_or_app_key(request, x_app_key):
         raise HTTPException(status_code=401, detail="Unauthorized")
     try:
         return remember_sheet(payload)
@@ -1576,11 +1558,18 @@ def production_sheet_feedback(payload: SheetFeedbackRequest, x_app_key: Optional
         raise HTTPException(status_code=503, detail="The sheet is ready, but formatting preferences could not be remembered.") from exc
 
 
+def _platform_or_app_key(request: Request, supplied: Optional[str]) -> bool:
+    return bool(
+        getattr(request.state, "platform_authorized", False)
+        or (APP_KEY and matches_secret(supplied or "", APP_KEY))
+    )
+
+
 def _voice_access(request: Request, x_app_key: Optional[str]):
-    if APP_KEY and x_app_key != APP_KEY:
+    if APP_KEY and not _platform_or_app_key(request, x_app_key):
         raise HTTPException(status_code=401, detail="Unauthorized")
     origin = request.headers.get("origin", "")
-    if origin not in _ALLOWED_ORIGINS and not re.fullmatch(r"http://(localhost|127\.0\.0\.1)(:\d+)?", origin):
+    if origin not in _ALLOWED_ORIGINS:
         raise HTTPException(status_code=403, detail="Start voice from the production-sheet window.")
 
 
@@ -2423,8 +2412,8 @@ def ocr_fallback_extraction_row(payload: ExtractionRowOcrFallbackPayload) -> Dic
 
 
 @app.post("/extract")
-def extract(inb: PasteIn, x_app_key: Optional[str] = Header(default=None)) -> Dict[str, Any]:
-    if APP_KEY and x_app_key != APP_KEY:
+def extract(inb: PasteIn, request: Request, x_app_key: Optional[str] = Header(default=None)) -> Dict[str, Any]:
+    if APP_KEY and not _platform_or_app_key(request, x_app_key):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
     try:
@@ -2595,11 +2584,12 @@ def _extract_pdf_via_legacy_ocr(raw_bytes: bytes) -> Dict[str, Any]:
 
 @app.post("/api/pdf-editor/native-text-replace")
 def pdf_editor_native_text_replace(
+    request: Request,
     payload: NativeTextReplacePayload,
     x_app_key: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
     """Attempt a conservative PyMuPDF native text replacement and return a new PDF."""
-    if APP_KEY and x_app_key != APP_KEY:
+    if APP_KEY and not _platform_or_app_key(request, x_app_key):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
     encoded = (payload.pdfBase64 or "").strip()
@@ -2947,12 +2937,13 @@ def _extract_order_file_bytes(
 
 @app.post("/extract_pdf")
 async def extract_pdf(
+    request: Request,
     file: UploadFile = File(...),
     force_ocr: bool = Query(default=False),
     x_app_key: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
     """Accept a PDF file upload and run base64 PDF visual extraction."""
-    if APP_KEY and x_app_key != APP_KEY:
+    if APP_KEY and not _platform_or_app_key(request, x_app_key):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
     if not file or not file.filename.lower().endswith(".pdf"):
@@ -2974,11 +2965,12 @@ async def extract_pdf(
 
 @app.post("/extract-pdf")
 async def extract_pdf_dash_alias(
+    request: Request,
     file: UploadFile = File(...),
     force_ocr: bool = Query(default=False),
     x_app_key: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
-    return await extract_pdf(file=file, force_ocr=force_ocr, x_app_key=x_app_key)
+    return await extract_pdf(request=request, file=file, force_ocr=force_ocr, x_app_key=x_app_key)
 
 
 def _telegram_token() -> str:
@@ -4091,7 +4083,7 @@ async def telegram_webhook(
     x_telegram_bot_api_secret_token: Optional[str] = Header(default=None, alias=TELEGRAM_SECRET_HEADER),
 ) -> Dict[str, Any]:
     expected_secret = (os.getenv("TELEGRAM_WEBHOOK_SECRET") or "").strip()
-    if expected_secret and x_telegram_bot_api_secret_token != expected_secret:
+    if not expected_secret or not matches_secret(x_telegram_bot_api_secret_token or "", expected_secret):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
     try:
@@ -4112,10 +4104,9 @@ def _format_sse(message: Dict[str, Any], event_name: Optional[str] = None) -> st
 @app.get("/events/telegram-files")
 async def telegram_file_events(
     request: Request,
-    app_key: Optional[str] = Query(default=None),
     x_app_key: Optional[str] = Header(default=None),
 ):
-    if APP_KEY and x_app_key != APP_KEY and app_key != APP_KEY:
+    if APP_KEY and not _platform_or_app_key(request, x_app_key):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
     global _telegram_event_loop
@@ -4127,7 +4118,8 @@ async def telegram_file_events(
     async def event_stream():
         try:
             yield _format_sse({"type": "telegram_counts_updated", "counts": _telegram_counts_payload()})
-            while True:
+            deadline = time.monotonic() + 120
+            while time.monotonic() < deadline:
                 if await request.is_disconnected():
                     break
                 try:
@@ -5280,8 +5272,19 @@ def diag():
     }
 
 
-# Optional private MCP endpoint; legacy routes and frontend CORS retain their behavior.
+# The private MCP transport retains its independent authentication and scopes.
 from mcp_server import install_mcp
 from platform_operator import enabled as platform_operator_enabled, install_platform_operator
 install_mcp(app, db_module, _load_price_config, INVOICES_PATH, wake_telegram_extraction=_wake_mcp_telegram_extraction)
 install_platform_operator(app, db_module, _load_price_config, INVOICES_PATH, _ALLOWED_ORIGINS, _wake_mcp_telegram_extraction)
+
+# CORS handles preflight outside both access boundaries. MCP still authenticates
+# its own transport and artifact URLs with its existing bearer and scope checks.
+app.add_middleware(PlatformAccess, data_dir=DATA_DIR, app_key=lambda: APP_KEY, origins=_ALLOWED_ORIGINS)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_ALLOWED_ORIGINS,
+    allow_methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["*"],
+    expose_headers=["Content-Disposition", "X-Manual-Dimension-Grouping", "X-Manual-Mother-Sheet-Layout", "Retry-After"],
+)
