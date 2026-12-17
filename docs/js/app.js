@@ -16248,6 +16248,7 @@ function renderOrdersList(){
           <button data-action="approve" data-id="${order.id}" ${canApproveStatus(normalizedStatus) ? "" : "disabled"}>Approve</button>
           <button data-action="processing" data-id="${order.id}" ${canProcessingStatus(normalizedStatus) ? "" : "disabled"}>Send to Processing</button>
           <button data-action="labels" data-id="${order.id}">Generate Labels</button>
+          <button data-action="smart-invoice" data-id="${escapeHtml(orderId)}">Generate Invoice PDF</button>
           <button data-action="archive" data-id="${order.id}" class="warn" ${canArchiveStatus(normalizedStatus) ? "" : "disabled"}>Archive</button>
           <button data-action="delete" data-id="${order.id}" class="warn" ${normalizedStatus === "draft" ? "" : 'disabled title="Only draft orders can be deleted; archive this order instead."'}>Delete order</button>
         </div>
@@ -16258,6 +16259,7 @@ function renderOrdersList(){
       <td class="history-select-cell" data-label="Select"><input type="checkbox" data-history-select="${escapeHtml(orderId)}" aria-label="Select order ${escapeHtml(orderNumbers)}" ${historyState.selectedIds.has(orderId) ? "checked" : ""}></td>
       <td data-col="order" data-label="Order number"><div class="history-order-identity">
         <strong class="mono">${escapeHtml(orderNumbers)}</strong>
+        ${order.has_priced_pdf ? '<span class="smart-badge">Priced PDF</span>' : ""}
         <details class="history-order-details">
           <summary aria-label="Details for order ${escapeHtml(orderNumbers)}">Details</summary>
           <dl>
@@ -17001,6 +17003,8 @@ document.getElementById("historyListWrap").addEventListener("click", async (even
     }catch(error){
       setHistoryStatus("Failed to add to Processing: " + (error.message || error));
     }
+  }else if (action === "smart-invoice"){
+    openSmartInvoice(id);
   }else if (action === "csv"){
     try{
       await downloadOrderCsv(id);

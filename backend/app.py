@@ -82,6 +82,7 @@ from db import (
     get_telegram_file,
 )
 import db as db_module
+import smart_invoice
 from manual_mother_sheet import build_manual_mother_sheet_pdf, build_manual_production_source
 from manual_documents import (
     build_manual_labels_pdf,
@@ -4818,6 +4819,23 @@ def get_order_detail(order_id: int) -> Dict[str, Any]:
     order["warnings"] = _dedupe_warnings(_append_order_total_warning(order["warnings"], order_total_diagnostics))
     order["rows"] = _with_extraction_diagnostics(order["rows"])
     return order
+
+
+def _smart_pdf_source(order_id: int) -> Dict[str, Any]:
+    # Use stored rows before display-time fixes such as filling missing quantities.
+    order = get_order_with_extraction(order_id)
+    if not order:
+        raise HTTPException(404, "Order not found")
+    extraction = order.get("extraction") or {}
+    order["rows"] = _with_stored_row_locations(order["rows"], extraction)
+    order["declared_units"], order["declared_area"] = _declared_totals_with_fallback(
+        *parse_declared_totals(extraction.get("prepared_text") or ""),
+        *_stored_declared_totals(extraction),
+    )
+    return order
+
+
+app.include_router(smart_invoice.router(db_module, _smart_pdf_source))
 
 
 @app.delete("/orders/{order_id}")

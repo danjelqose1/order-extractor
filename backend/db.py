@@ -189,6 +189,26 @@ class Order(Base):
         self.order_numbers_raw = json.dumps(sorted(set(cleaned)), ensure_ascii=True)
 
 
+class SmartPrice(Base):
+    __tablename__ = "smart_prices"
+
+    glass: Mapped[str] = mapped_column(Text, primary_key=True)
+    customer: Mapped[str] = mapped_column(Text, primary_key=True)
+    rate: Mapped[str] = mapped_column(String(32))
+
+
+class PricedPDF(Base):
+    __tablename__ = "priced_pdfs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
+    created: Mapped[int] = mapped_column(Integer)
+    saved: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    total: Mapped[str] = mapped_column(String(32))
+    snapshot: Mapped[str] = mapped_column(Text)
+    pdf: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+
+
 class OrderRow(Base):
     __tablename__ = "order_rows"
 
@@ -2530,8 +2550,13 @@ def get_orders(
             stmt = stmt.where(Order.created_at >= from_dt)
         if to_dt is not None:
             stmt = stmt.where(Order.created_at < to_dt)
-        orders = session.execute(stmt).scalars().all()
-        return [_serialize_order(order, include_rows=False) for order in orders]
+        priced = select(PricedPDF.id).where(
+            PricedPDF.order_id == Order.id, PricedPDF.saved.is_not(None)
+        ).exists()
+        return [
+            dict(_serialize_order(order, include_rows=False), has_priced_pdf=has_pdf)
+            for order, has_pdf in session.execute(stmt.add_columns(priced))
+        ]
 
 
 def get_analysis_orders(
@@ -2958,6 +2983,7 @@ def delete_order(order_id: int) -> bool:
         order = session.get(Order, order_id)
         if not order:
             return False
+        session.execute(delete(PricedPDF).where(PricedPDF.order_id == order_id))
         session.delete(order)
         return True
 

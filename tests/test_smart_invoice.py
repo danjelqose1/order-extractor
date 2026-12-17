@@ -1,0 +1,309 @@
+import base64
+import importlib
+import json
+import sys
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+
+import fitz
+import pytest
+from fastapi.testclient import TestClient
+from platform_access_support import sign_in
+
+WARM = "33.1F + 18 CALDO + 4 LOWE"
+PLAIN = "33.1F + 18 + 4 LOWE"
+
+
+def fixture_pdf(labels, rotation=0, scan=False):
+    doc = fitz.open()
+    for page_labels in labels:
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((60, 95), "ORDINE DI VETRO", fontsize=14)
+        page.insert_text((60, 170), "TIPO DI VETRO")
+        page.draw_line((60, 175), (535, 175))
+        for i, label in enumerate(page_labels):
+            y = 190 + 130 * i
+            page.insert_text((60, y), label, fontsize=9)
+            for j in range(4):
+                page.insert_text(
+                    (240, y + 20 * j),
+                    f"R-26-1179/{j+1}              667 x 932                  1                0,620",
+                    fontsize=9,
+                )
+                page.draw_line((235, y + 4 + 20 * j), (535, y + 4 + 20 * j), width=0.4)
+        if scan:
+            image = page.get_pixmap().tobytes()
+            page = doc.new_page()
+            page.insert_image(page.rect, stream=image)
+            doc.delete_page(-2)
+            page = doc[-1]
+        page.set_rotation(rotation)
+    return doc.tobytes()
+
+
+def seed(db, labels=((WARM,),), rotation=0, scan=False):
+    data = fixture_pdf(labels, rotation, scan)
+    rows = [
+        dict(
+            type=label,
+            quantity=1,
+            dimension="1000x1000",
+            area=7.15,
+            order_number="R-26-1179",
+            position=str(i + 1),
+        )
+        for i, label in enumerate(sum(map(list, labels), []))
+    ]
+    result = db.insert_extraction_with_rows(
+        source="pdf",
+        rows=rows,
+        raw_input="data:application/pdf;base64," + base64.b64encode(data).decode(),
+        prepared_text="",
+        llm_output_json=json.dumps(
+            {"_meta": {"declared_area": len(rows) * 7.15, "declared_units": len(rows)}}
+        ),
+        model_used="test",
+        hash_value=None,
+        client_name="Test Keli",
+    )
+    return f'/orders/{result["order_id"]}/smart-pdf', data
+
+
+@pytest.fixture
+def platform(browser_access, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "backend"))
+    monkeypatch.setenv("ORDER_EXTRACTOR_MCP_ENABLED", "false")
+    for name in ("db", "app"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    module = importlib.import_module("app")
+    with TestClient(module.app) as client:
+        sign_in(client)
+        yield client, module.db_module
+
+
+def draft(info):
+    return dict(
+        version=info["version"],
+        entries=[dict(rate="5800", place=p) for p in info["places"]],
+        checked=True,
+    )
+
+
+def test_workflow(platform):
+    client, db = platform
+    url, original = seed(db)
+    before = client.get(url.split("/smart")[0]).json()
+    info = client.get(url).json()
+    assert info["groups"][0]["rates"] == {}
+    assert info["places"][0]["x"] == 60
+    payload = draft(info)
+    entry = payload["entries"][0]
+    entry["remember"] = "all"
+    preview = client.post(url + "/preview", json=payload).json()
+    assert preview["labels"] == ["7.15 × 5800 = 41470"], preview
+    token = preview["id"]
+    assert client.get(url + "/file/" + token).status_code == 404
+    page = client.get(url + "/page/1?version=x&token=" + token).content
+    with ThreadPoolExecutor(2) as pool:
+        assert all(
+            r.status_code == 200
+            for r in pool.map(lambda _: client.post(url + "/save/" + token), range(2))
+        )
+    assert len(client.get(url + "/history").json()) == 1
+    assert client.get("/orders?year=all").json()["items"][0]["has_priced_pdf"]
+    pdf = client.get(url + "/file/" + token).content
+    doc = fitz.open(stream=pdf, filetype="pdf")
+    assert doc[0].get_pixmap(matrix=fitz.Matrix(2, 2)).tobytes() == page
+    assert preview["labels"][0] in doc[0].get_text()
+    assert doc[0].rect == fitz.Rect(0, 0, 595, 842)
+    assert client.get(url.split("/smart")[0]).json() == before
+    assert base64.b64decode(before["extraction"]["raw_input"].split(",")[1]) == original
+    assert client.get(url).json()["groups"][0]["rates"] == {"all": "5800"}
+    entry.update(rate="5300", override="3.025")
+    revised = client.post(url + "/preview", json=payload).json()
+    assert revised["total"] == "16033"
+    assert client.post(url + "/save/" + revised["id"]).status_code == 409
+    entry.update(previous="5800")
+    payload.update(rounding="0.01")
+    revised = client.post(url + "/preview", json=payload).json()
+    assert revised["total"] == "16032.5"
+    assert client.post(url + "/save/" + revised["id"]).is_success
+    assert client.get(url).json()["groups"][0]["rates"]["all"] == "5300"
+    assert client.get(url + "/file/" + token).content == pdf
+    other, _ = seed(db, [[PLAIN]])
+    assert client.get(other).json()["groups"][0]["rates"] == {}
+    assert client.get(other + "/file/" + token).status_code == 404
+    assert client.post(other + "/save/" + token).status_code == 404
+    client.headers.clear()
+    assert client.get(url + "/file/" + token).status_code == 401
+
+
+@pytest.mark.parametrize("labels", [[[WARM, PLAIN]], [[WARM], [PLAIN]]])
+def test_groups(platform, labels):
+    c, db = platform
+    url, _ = seed(db, labels)
+    info = c.get(url).json()
+    d = draft(info)
+    assert d["entries"][1]["place"]["page"] == len(labels)
+    d.update(summary=dict(page=1, x=60, y=650), adjustment="-100")
+    assert c.post(url + "/preview", json=d).json()["total"] == "82840"
+    for invalid in [
+        d["entries"][0]["place"],
+        dict(page=1, x=60, y=84),
+        dict(page=1, x=580, y=600),
+        None,
+    ]:
+        d["summary"] = invalid
+        assert c.post(url + "/preview", json=d).status_code == 422
+
+
+@pytest.mark.parametrize("angle", [0, 90, 180, 270])
+def test_scans(platform, angle, monkeypatch):
+    import smart_pdf
+
+    c, db = platform
+    url, _ = seed(db, rotation=angle, scan=True)
+    info = c.get(url).json()
+    assert info["places"] == [None]
+    monkeypatch.setattr(smart_pdf, "vision", lambda *args: 1 / 0)
+    assert c.post(url + "/assist/1?version=" + info["version"]).json() == {}
+    d = draft(info)
+    d["entries"][0]["place"] = dict(page=1, x=280, y=400)
+    token = c.post(url + "/preview", json=d).json()["id"]
+    c.post(url + "/save/" + token)
+    doc = fitz.open(stream=c.get(url + "/file/" + token).content, filetype="pdf")
+    page = doc[0]
+    assert page.rotation == angle
+    rect = page.search_for("41470")[0] * page.rotation_matrix
+    assert rect.contains(fitz.Point(rect.x0 + 1, 405)) and 300 < rect.x0 < 425
+
+
+def test_reference_template_and_normalization(platform):
+    import smart_invoice as si
+    import smart_pdf
+
+    assert si.normalize(WARM) == si.normalize("33.1f+18warm-edge + 4low-e")
+    assert (
+        len(
+            {
+                si.normalize(s)
+                for s in [
+                    WARM,
+                    PLAIN,
+                    WARM.replace("18", "16"),
+                    WARM.replace("33.1F", "33.2F"),
+                    WARM.replace("LOWE", "SUN"),
+                ]
+            }
+        )
+        == 5
+    )
+    doc = fitz.open()
+    p = doc.new_page()
+    p.insert_text((220, 100), "POSIZIONE")
+    p.insert_text((450, 100), "PEZZI")
+    for i, s in enumerate((WARM, PLAIN)):
+        y = 120 + 130 * i
+        p.insert_text((50, y), "2 VETRI " + s, fontsize=9)
+        p.insert_text((50, y + 10), "(28MM)", fontsize=9)
+        p.insert_text((380, y + 92), ["m2 11 7,150", "m2 3 3,020"][i])
+    p.insert_text((380, 370), "Totale 14 10,170")
+    order = {
+        "rows": [
+            dict(type=WARM, quantity=11, dimension="1000x1000", area=7.16),
+            dict(type=PLAIN, quantity=3, dimension="1000x1000", area=3.01),
+        ]
+    }
+    groups, warnings = si.groups_for(order, doc.tobytes())
+    assert [g["area"] for g in groups] == ["7.15", "3.02"]
+    assert warnings
+    _, places = smart_pdf.suggest(doc, groups, si.normalize)
+    assert all(p["x"] == 50 for p in places)
+
+
+def test_customer_review_and_stale_source(platform):
+    c, db = platform
+    url, _ = seed(db)
+    info = c.get(url).json()
+    d = draft(info)
+    d["entries"][0].update(remember="customer", rate="", display_area="999")
+    assert c.post(url + "/preview", json=d).status_code == 422
+    d["entries"][0]["rate"] = "5800"
+    d["checked"] = False
+    assert c.post(url + "/preview", json=d).status_code == 422
+    d["checked"] = True
+    result = c.post(url + "/preview", json=d).json()
+    assert result["total"] == "41470"
+    assert c.post(url + "/save/" + result["id"]).is_success
+    assert c.get(url).json()["groups"][0]["rates"] == {"customer": "5800"}
+    with db.get_session() as s:
+        s.get(db.Order, 1).client_name = "Other customer"
+    assert c.get(url).json()["groups"][0]["rates"] == {}
+    assert c.post(url + "/preview", json=d).status_code == 409
+    with db.get_session() as s:
+        s.get(db.Order, 1).extraction.raw_input = "unavailable"
+    assert c.get(url).status_code == 404
+    assert c.get(url + "/file/" + result["id"]).is_success
+
+
+def test_isolated_factory_database(platform, monkeypatch, tmp_path):
+    c, db = platform
+    url, _ = seed(db)
+    d = draft(c.get(url).json())
+    d["entries"][0]["remember"] = "all"
+    token = c.post(url + "/preview", json=d).json()["id"]
+    assert c.post(url + "/save/" + token).is_success
+    monkeypatch.setenv("DB_DIR", str(tmp_path / "second-factory"))
+    for name in ("db", "app"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    second = importlib.import_module("app")
+    with TestClient(second.app) as other:
+        sign_in(other)
+        assert seed(second.db_module)[0] == url
+        assert other.get(url + "/file/" + token).status_code == 404
+        assert other.get(url).json()["groups"][0]["rates"] == {}
+        assert other.get(url + "/history").json() == []
+
+
+def test_ai_suggestions_are_untrusted(platform, monkeypatch):
+    import smart_pdf
+
+    c, db = platform
+    url, _ = seed(db, scan=True)
+    version = c.get(url).json()["version"]
+    route = url + "/assist/1?version=" + version
+
+    def suggest(x, y, confidence):
+        monkeypatch.setattr(
+            smart_pdf,
+            "vision",
+            lambda *args: [dict(index=0, x=x, y=y, confidence=confidence, rate=5000)],
+        )
+        return c.post(route).json()
+
+    assert not suggest(0.1, 0.1, 0.99)
+    assert not suggest(0.1, 0.5, 0.35)
+    assert not suggest(2, 0.5, 0.99)
+    assert suggest(0.1, 0.5, 0.99) == {
+        "0": dict(x=60, y=421, size=12, page=1, review="")
+    }
+
+
+def test_manual_order_deletion_cannot_remove_pdf(platform):
+    client, db = platform
+    url, _ = seed(db)
+    token = client.post(url + "/preview", json=draft(client.get(url).json())).json()[
+        "id"
+    ]
+    assert client.post(url + "/save/" + token).is_success
+    with db.get_session() as session:
+        session.add(
+            db.ManualOrder(
+                id=1, client_name="Manual", order_number="M1", order_date="2026-12-17"
+            )
+        )
+    assert db.delete_manual_order(1)
+    assert client.get(url + "/file/" + token).is_success
+    assert db.delete_order(1)
+    with db.read_session() as session:
+        assert session.get(db.PricedPDF, token) is None

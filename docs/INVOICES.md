@@ -1,5 +1,7 @@
 # Invoices
 
+For handwritten-style pricing on the original order, see [Smart Invoice PDF](SMART_INVOICE_PDF.md) under **Orders → Actions**.
+
 Open **Invoices** in the sidebar, then choose **New invoice**. Start a blank invoice with custom items or select an approved, in-production, or completed order. Manual orders use the same price catalog and area calculations as the existing Manual Orders invoice action.
 
 The editor supports business and client contact details, tax IDs, invoice number, issue and due dates, line items, discounts, VAT, and payment notes. Business details carry forward from the most recent invoice. Select **Save invoice** to save edits to the existing backend invoice store. Unsaved changes are indicated, and failed saves can be retried without discarding the draft.

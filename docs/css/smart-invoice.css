@@ -1,0 +1,215 @@
+.smart-badge {
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+.smart-layer {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 10050;
+  display: flex;
+  padding: 2vh 2vw;
+  background: rgba(12, 23, 41, 0.62);
+  color: var(--text);
+}
+.smart-window {
+  margin: auto;
+  width: 100%;
+  height: 100%;
+  max-width: 1460px;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  border-radius: 14px;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.smart-window [hidden] {
+  display: none !important;
+}
+.smart-window header,
+.smart-window footer {
+  position: static;
+  background: var(--card);
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border);
+}
+.smart-window header,
+.si-bar,
+.si-record {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.smart-window header strong,
+#si-total {
+  font-size: 17px;
+}
+.si-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.si-view,
+.smart-window aside {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.si-view {
+  flex: 1;
+  background: var(--surface-raised);
+}
+.si-view .si-bar {
+  padding: 8px 12px;
+  justify-content: center;
+}
+.si-scroll,
+.si-fields {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#si-paper {
+  width: 96%;
+  max-width: 850px;
+  margin: 0 auto 14px;
+  position: relative;
+  box-shadow: 0 1px 8px #11224430;
+  user-select: none;
+  cursor: crosshair;
+}
+#si-paper.large {
+  width: 145%;
+  max-width: none;
+}
+#si-paper img {
+  display: block;
+  width: 100%;
+}
+#si-marks span {
+  position: absolute;
+  white-space: nowrap;
+  font:
+    italic 12px/1.2 Arial,
+    sans-serif;
+  color: #173990;
+  outline: 1px dashed #2365c7;
+  background: #dae9ff88;
+  cursor: move;
+  touch-action: none;
+}
+.smart-window aside {
+  position: static;
+  width: 39%;
+  min-width: 360px;
+  max-width: 485px;
+  background: var(--card);
+  border-left: 1px solid var(--border);
+}
+.si-fields {
+  padding: 14px 16px;
+}
+#si-edit {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}
+.si-item,
+.si-record {
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.si-item > strong {
+  font-size: 15px;
+}
+#si-edit .si-bar,
+#si-history {
+  margin-top: 10px;
+}
+#si-edit label {
+  font-size: 13px;
+  display: inline-block;
+  margin: 4px 0;
+}
+#si-edit input:not([type="checkbox"]),
+#si-edit select {
+  width: 105px;
+  display: block;
+  padding: 6px;
+  background: var(--field-bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 15px;
+}
+#si-edit select {
+  width: auto;
+}
+#si-edit input[type="number"] {
+  display: inline-block;
+  width: 62px;
+}
+#si-edit input[type="checkbox"] {
+  width: auto;
+  vertical-align: middle;
+}
+#si-edit p,
+.si-check,
+#si-note,
+.si-record {
+  font-size: 13px;
+}
+.si-check {
+  margin: 14px 0;
+  padding: 10px;
+  border-left: 3px solid #c68823;
+  background: var(--field-bg);
+}
+.smart-window footer {
+  border-top: 1px solid var(--border);
+  border-bottom: none;
+}
+#si-note:not(:empty) {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+@media (max-width: 760px) {
+  .smart-layer {
+    padding: 0;
+  }
+  .smart-window {
+    border-radius: 0;
+  }
+  .si-body {
+    flex-direction: column;
+  }
+  .si-view {
+    flex: 0 0 43%;
+  }
+  .smart-window aside {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    flex: 1;
+  }
+  .si-view .si-bar {
+    font-size: 12px;
+    padding: 4px;
+    gap: 4px;
+  }
+  .smart-window header,
+  .smart-window footer {
+    padding: 7px 12px;
+  }
+}
