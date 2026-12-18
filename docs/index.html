@@ -6,14 +6,14 @@
   <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
-  <meta name="theme-color" content="#edf1f7" media="(prefers-color-scheme: light)" />
-  <meta name="theme-color" content="#10151d" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#edf1f7" />
+  <script src="./js/appearance.js"></script>
   <link rel="icon" href="data:," />
   <title>Private Platform — Order Extractor</title>
-  <link rel="stylesheet" href="./css/styles.css?v=enhanced1">
-  <link rel="stylesheet" href="./css/interface.css?v=20261004-tables1" media="screen">
+  <link rel="stylesheet" href="./css/styles.css?v=appearance1">
+  <link rel="stylesheet" href="./css/interface.css?v=appearance1" media="screen">
   <link rel="stylesheet" href="./css/invoices.css?v=20261017-invoices1" media="screen">
-<link rel="stylesheet" href="./css/ai-decisions.css">
+  <link rel="stylesheet" href="./css/ai-decisions.css?v=appearance1">
   <link rel="stylesheet" href="./css/flete-dalje.css?v=20261212-delivery2">
   <link rel="stylesheet" href="./css/platform-operator.css" media="screen">
   <link rel="stylesheet" href="./css/platform-access.css">
@@ -2018,9 +2018,18 @@
           <div class="settings-card-icon" aria-hidden="true"><svg><use href="#icon-settings"></use></svg></div>
           <div>
             <h2>Interface</h2>
-            <p class="muted small">The platform follows your operating system appearance automatically.</p>
+            <p class="muted small">System follows this device’s appearance.</p>
             <dl class="settings-list">
-              <div><dt>Theme</dt><dd id="settingsThemeMode">System setting</dd></div>
+              <div>
+                <dt><label for="settingsAppearance">Theme</label></dt>
+                <dd>
+                  <select id="settingsAppearance" class="appearance-select">
+                    <option value="system">System</option>
+                    <option value="light">Light</option>
+                    <option value="dark">Dark</option>
+                  </select>
+                </dd>
+              </div>
               <div><dt>Navigation</dt><dd>Workflow layout</dd></div>
             </dl>
           </div>
@@ -2286,9 +2295,9 @@
 <script src="./js/living-dashboard.js?v=20260908-compact" defer></script>
 <script src="./js/platform-workflows.js?v=20261130-production-area1" defer></script>
 <script src="./js/manual-dimension-groups.js?v=20260919-manual-group1" defer></script>
-<script src="./js/app.js?v=enhanced1" defer></script>
+<script src="./js/app.js?v=appearance1" defer></script>
 <script src="./js/smart-invoice.js?v=approved-build1" defer></script>
-<script src="./js/ai-decisions.js" defer></script>
+<script src="./js/ai-decisions.js?v=appearance1" defer></script>
 <script src="./js/invoice-workspace.js?v=20261017-invoices1" defer></script>
 <script src="./js/invoice-pdf.js?v=20261017-invoices1" defer></script>
 <script src="./js/production-sheet.js?v=20261123-manual-production-sheet" defer></script>

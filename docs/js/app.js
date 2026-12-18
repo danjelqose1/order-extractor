@@ -577,7 +577,6 @@ const overviewEditLayout = document.getElementById("overviewEditLayout");
 const overviewDoneLayout = document.getElementById("overviewDoneLayout");
 const overviewResetLayout = document.getElementById("overviewResetLayout");
 const overviewLayoutSaveStatus = document.getElementById("overviewLayoutSaveStatus");
-const settingsThemeMode = document.getElementById("settingsThemeMode");
 const settingsEnvironmentMode = document.getElementById("settingsEnvironmentMode");
 const settingsApiEndpoint = document.getElementById("settingsApiEndpoint");
 const activityCenterToggle = document.getElementById("activityCenterToggle");
@@ -617,9 +616,6 @@ function setMobileNavOpen(open){
 
 function syncSettingsSummary(){
   const environment = getEnvironmentMeta();
-  if (settingsThemeMode){
-    settingsThemeMode.textContent = window.matchMedia("(prefers-color-scheme: dark)").matches ? "System dark" : "System light";
-  }
   if (settingsEnvironmentMode) settingsEnvironmentMode.textContent = environment.label;
   if (settingsApiEndpoint) settingsApiEndpoint.textContent = environment.detail;
 }
@@ -1552,7 +1548,7 @@ overviewDashboard?.addEventListener("click", async event=>{
   await openOrderFromList(orderButton.dataset.overviewOrderId);
 });
 
-window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", syncSettingsSummary);
+platformAppearance.bind(document.getElementById("settingsAppearance"));
 
 if (mobileNavToggle){
   mobileNavToggle.addEventListener("click", ()=>{

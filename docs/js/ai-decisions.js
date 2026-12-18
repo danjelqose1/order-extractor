@@ -8,15 +8,18 @@
     if (!response.ok) throw new Error(response.status === 401 ? 'Backend authorization required.' : `Request failed (${response.status}). Manual workflows remain available.`);
     return response.json();
   }
+  function readinessBadge(record, label = record.readiness) {
+    return `<span class="ai-indicator" data-readiness="${esc(record.readiness)}">${esc(label)}</span>`;
+  }
   function indicator(id, kind = 'order') {
     const record = records.find(r => String(r.order_id) === String(id) && r.kind === kind);
-    return record ? `<span class="ai-indicator">${esc(record.readiness)} · ${esc(record.classification.replaceAll('_', ' '))}</span>` : '';
+    return record ? readinessBadge(record, `${record.readiness} · ${record.classification.replaceAll('_', ' ')}`) : '';
   }
   async function refresh() {
     try {
       const data = await request(''); records = data.items;
       $('aiSummary').innerHTML = Object.entries(data.summary).map(([label, value]) => `<div class="ai-stat"><strong>${esc(value)}</strong><span>${esc(label.replaceAll('_',' '))}</span></div>`).join('');
-      $('aiCards').innerHTML = records.map(r => `<article class="card ai-card"><div class="ai-card-heading"><h3>${esc(r.client || 'Unknown client')} · ${esc(r.order_number || 'Unknown order')}</h3><span class="ai-indicator">${esc(r.readiness)}</span></div>
+      $('aiCards').innerHTML = records.map(r => `<article class="card ai-card"><div class="ai-card-heading"><h3>${esc(r.client || 'Unknown client')} · ${esc(r.order_number || 'Unknown order')}</h3>${readinessBadge(r)}</div>
         <p><strong>${esc(r.classification.replaceAll('_', ' '))}</strong> · ${r.confidence == null ? 'Deterministic evidence / confidence unavailable' : `${Math.round(r.confidence*100)}% model confidence`} · ${esc(r.category)}</p>
         <ul>${[...r.blocking_issues,...r.issues].map(i => `<li>${esc(i)}</li>`).join('') || '<li>No detected blocking issues</li>'}</ul>
         ${r.candidates.map(c => `<details><summary>Matching ${esc(c.kind)} #${esc(c.id)} · ${esc(c.classification || 'Candidate')}</summary><p>Matched: ${esc(c.matched.join(', '))}</p><pre>${esc(JSON.stringify(c.differences, null, 2))}</pre></details>`).join('')}
