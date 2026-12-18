@@ -189,6 +189,13 @@ class Order(Base):
         self.order_numbers_raw = json.dumps(sorted(set(cleaned)), ensure_ascii=True)
 
 
+class SmartPdfIssuer(Base):
+    __tablename__ = "smart_pdf_issuers"
+
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    issuer: Mapped[str] = mapped_column(String(32))
+
+
 class SmartPrice(Base):
     __tablename__ = "smart_prices"
 

@@ -227,7 +227,24 @@ def calculate(groups, draft):
 def router(db, detail):
     api = APIRouter(prefix="/orders/{order_id}/smart-pdf")
 
-    def source(order_id, version=None):
+    def visual_issuer(data, identify):
+        # Bind recognition to the original bytes across requests and workers.
+        digest = hashlib.sha256(data).hexdigest()
+        with db.read_session() as session:
+            cached = session.get(db.SmartPdfIssuer, digest)
+            if cached:
+                return cached.issuer
+        if identify and keli_prices.matches_letterhead(smart_pdf.read_letterhead(data)):
+            with db.get_session() as session:
+                session.execute(
+                    insert(db.SmartPdfIssuer)
+                    .values(digest=digest, issuer="keli")
+                    .on_conflict_do_nothing()
+                )
+            return "keli"
+        return None
+
+    def source(order_id, version=None, *, identify=False):
         order = detail(order_id)
         raw = (order.get("extraction") or {}).get("raw_input") or ""
         if not raw.startswith("data:application/pdf;base64,"):
@@ -240,6 +257,8 @@ def router(db, detail):
         customer = " ".join((order.get("client_name") or "").casefold().split())
         if keli_prices.is_keli(order, smart_pdf.header_text(data)):
             customer = "keli"
+        elif any(keli_prices.assembly(g["key"]) for g in groups if g["key"]):
+            customer = visual_issuer(data, identify) or customer
         ref = ", ".join(order["order_numbers"])
         stamp = hashlib.sha256(
             data
@@ -324,7 +343,7 @@ def router(db, detail):
 
     @api.post("/generate")
     def generate(order_id: int):
-        data, info = source(order_id)
+        data, info = source(order_id, identify=True)
         prepare_info(data, info)
         entries = []
         for group in info["groups"]:

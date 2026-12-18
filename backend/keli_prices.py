@@ -67,3 +67,16 @@ def is_keli(order, header):
     return bool(
         re.search(r"(?<![\w.-])(?:www\.)?keliwindows\.com(?![\w.-])", header, re.I)
     )
+
+
+def matches_letterhead(fields):
+    if not isinstance(fields, dict):
+        return False
+    logo = str(fields.get("logo", "")).strip().upper()
+    domain = str(fields.get("domain", "")).strip().lower().removeprefix("www.")
+    tax_id = str(fields.get("tax_id", "")).strip().upper()
+    return logo in {
+        "KELI",
+        "KELI WINDOWS & DOORS",
+        "KELI QUALITY WINDOWS & DOORS",
+    } and (domain == "keliwindows.com" or tax_id == "L31309504R")

@@ -461,3 +461,42 @@ def test_only_missing_rate_requires_input(platform, monkeypatch):
     answer["checked"] = False
     result = c.post(url + "/preview", json=answer).json()
     assert result["total"] == "41470"
+
+
+def test_automatic_image_letterhead(platform, monkeypatch):
+    import smart_pdf
+
+    c, db = platform
+    url, _ = seed(db, [["2 VETRI 33.1F +14+ 33.1LOWE (28MM)"]])
+    with db.get_session() as session:
+        order = session.get(db.Order, 1)
+        row = order.rows[0]
+        row.dimension, row.quantity, row.area = "256x1010", 2, 0.52
+        order.extraction.llm_output_json = json.dumps(
+            {"_meta": {"declared_area": 0.52, "declared_units": 2}}
+        )
+    monkeypatch.setattr(smart_pdf, "vision", lambda *args: [])
+    seen = []
+
+    def read(png, groups, prompt, timeout):
+        assert png.startswith(b"\x89PNG") and groups == {}
+        seen.append(prompt)
+        return dict(logo="KELI", domain="www.keliwindows.com", rate=999)
+
+    monkeypatch.setattr(smart_pdf, "_read_image", read)
+    assert not c.get(url).json()["groups"][0]["rates"]
+    info = c.post(url + "/generate").json()
+    assert info["groups"][0]["rates"] == {"customer": "1234"}
+    assert not info["missing"]
+    assert c.get(url).json()["version"] == info["version"]
+    assert c.post(url + "/save/" + info["result"]["id"]).is_success
+    assert len(seen) == 1
+
+    other, _ = seed(db)
+    for header in [
+        {},
+        {"logo": "KELI", "domain": "notkeliwindows.com"},
+        {"logo": "Other", "domain": "keliwindows.com"},
+    ]:
+        monkeypatch.setattr(smart_pdf, "read_letterhead", lambda data: header)
+        assert not c.post(other + "/generate").json()["groups"][0]["rates"]
