@@ -57,7 +57,7 @@ def groups_for(order, data):
         grouped.setdefault(key or ("row", i), []).append(row)
     if not grouped:
         raise HTTPException(422, "No extracted rows. Review the order first.")
-    printed, subtotals = smart_pdf.table_totals(data, grouped, normalize)
+    printed, subtotals, anchors = smart_pdf.table_totals(data, grouped, normalize)
     units = order.get("declared_units")
     declared = order.get("declared_area")
     if printed:
@@ -120,6 +120,7 @@ def groups_for(order, data):
                 glass=rows[0]["type"] or "Unknown glass",
                 pieces=pieces,
                 page=page,
+                anchor=anchors.get(key),
                 stated=display(stated),
                 area=display(area),
                 extracted=display(extracted),
@@ -260,10 +261,11 @@ def router(db, detail):
         elif any(keli_prices.assembly(g["key"]) for g in groups if g["key"]):
             customer = visual_issuer(data, identify) or customer
         ref = ", ".join(order["order_numbers"])
+        source_groups = [{k: v for k, v in g.items() if k != "anchor"} for g in groups]
         stamp = hashlib.sha256(
             data
             + json.dumps(
-                [order_id, customer, ref, groups, warnings, order["updated_at"]],
+                [order_id, customer, ref, source_groups, warnings, order["updated_at"]],
                 sort_keys=True,
             ).encode()
         ).hexdigest()
@@ -366,7 +368,8 @@ def router(db, detail):
             for row in recent:
                 snap = json.loads(row.snapshot)
                 if (
-                    snap.get("ai_placed")
+                    snap.get("layout_version") == 2
+                    and snap.get("ai_checked")
                     and snap["version"] == info["version"]
                     and snap["groups"] == info["groups"]
                 ):
@@ -374,6 +377,7 @@ def router(db, detail):
                         info[field] = snap[field]
                     info["result"] = dict(id=row.id, **snap["quote"])
                     return info
+        info["layout_version"] = 2
         smart_pdf.automatic_layout(data, info, quote["labels"])
         info["warnings"].extend(info["ai_reviews"])
         missing = []

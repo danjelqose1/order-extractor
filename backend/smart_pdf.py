@@ -89,6 +89,7 @@ def table_totals(data, keys, normalize):
     """Read complete KELI subtotal lines only when tied to an exact description."""
     totals = []
     subtotals = {}
+    anchors = {}
     with document(data) as doc:
         for page in doc:
             words = page.get_text("words")
@@ -96,6 +97,17 @@ def table_totals(data, keys, normalize):
             if len(headers) != 1 or not any(w[4].upper() == "PEZZI" for w in words):
                 continue
             header = headers[0]
+            column = next(
+                (
+                    w[0]
+                    for w in words
+                    if w[4].upper() == "TIPO"
+                    and abs(w[3] - header[3]) < 5
+                    and w[0] < header[0]
+                ),
+                None,
+            )
+            left_edge = column
             rows = []
             for w in sorted(words, key=lambda item: item[3]):
                 if w[3] <= header[3] + 2:
@@ -114,8 +126,21 @@ def table_totals(data, keys, normalize):
                     pair = (int(match[2]), match[3].replace(",", "."))
                     if match[1].casefold() == "totale":
                         totals.append(pair)
-                    elif current:
-                        subtotals.setdefault(current, []).append(pair)
+                    else:
+                        if current:
+                            subtotals.setdefault(current, []).append(pair)
+                        key = current or (next(iter(keys)) if len(keys) == 1 else None)
+                        if key and left_edge is not None and not page.rotation:
+                            # Start level with the subtotal, just below the final row.
+                            anchors.setdefault(key, []).append(
+                                dict(
+                                    page=page.number + 1,
+                                    x=round(left_edge),
+                                    y=round(row[0][3] - 4),
+                                    size=18,
+                                )
+                            )
+                    left_edge = column
                     current = None
                     continue
                 left = normalize(" ".join(w[4] for w in row if w[0] < header[0] - 3))
@@ -128,9 +153,13 @@ def table_totals(data, keys, normalize):
                         and description(k) == description(left)
                     ]
                     current = matches[0] if len(matches) == 1 else None
-    return totals[0] if len(totals) == 1 else None, {
-        k: v[0] for k, v in subtotals.items() if len(v) == 1
-    }
+                    if current:
+                        left_edge = row[0][0]
+    return (
+        totals[0] if len(totals) == 1 else None,
+        {k: v[0] for k, v in subtotals.items() if len(v) == 1},
+        {k: v[0] for k, v in anchors.items() if len(v) == 1},
+    )
 
 
 def suggest(doc, groups, normalize):
@@ -177,19 +206,27 @@ def automatic_layout(data, info, labels):
     locations = info["places"]
     proposals = {}
     info["ai_reviews"] = []
+    info["ai_checked"] = []
     # Confine each suggestion to its matched page. Stop after one failed API call.
     started = time.monotonic()
     for number in range(1, len(info["pages"]) + 1):
         targets = [
             i
             for i, g in enumerate(groups)
-            if i not in proposals and (locations[i] or g).get("page") in (number, None)
+            if i not in proposals
+            and (g.get("anchor") or locations[i] or g).get("page") in (number, None)
         ]
         if not targets:
             continue
         if time.monotonic() - started > 20:
             break
-        spots = assist(data, number, groups, targets=targets, hints=locations)
+        spots = assist(
+            data,
+            number,
+            groups,
+            targets=targets,
+            hints=[g.get("anchor") or loc for g, loc in zip(groups, locations)],
+        )
         if spots is None:
             break
         for i, s in spots.items():
@@ -198,7 +235,8 @@ def automatic_layout(data, info, labels):
             if s["review"]:
                 info["ai_reviews"].append(f'Group {i+1} · {s["review"]}')
                 continue
-            hint = locations[i]
+            info["ai_checked"].append(i)
+            hint = groups[i].get("anchor") or locations[i]
             if hint and (abs(hint["x"] - s["x"]) > 36 or abs(hint["y"] - s["y"]) > 50):
                 continue
             proposals[i] = {k: s[k] for k in ("page", "x", "y", "size")}
@@ -211,7 +249,8 @@ def automatic_layout(data, info, labels):
             indexes = [
                 i
                 for i, p in enumerate(locations)
-                if (proposals.get(i) or p or {}).get("page") == number
+                if (groups[i].get("anchor") or proposals.get(i) or p or {}).get("page")
+                == number
             ]
             total = number == len(doc) and len(groups) > 1
             if not indexes and not total:
@@ -229,10 +268,10 @@ def automatic_layout(data, info, labels):
 
             for i in indexes:
                 label = labels[i] or "000.00 × 00000 = 0000000"
-                for option in (proposals.get(i), locations[i]):
-                    if not option:
+                for option in (groups[i].get("anchor"), proposals.get(i), locations[i]):
+                    if not option or option["page"] != number:
                         continue
-                    location = fit(label, option["x"], option["y"], option["size"])
+                    location = fit(label, option["x"], option["y"], 18)
                     if location:
                         if option is proposals.get(i):
                             info["ai_placed"].append(i)
@@ -252,7 +291,7 @@ def automatic_layout(data, info, labels):
                         round(page.rect.width * 0.1),
                         round(page.rect.width * 0.55),
                     ):
-                        info["summary"] = fit(label, x, y, 12)
+                        info["summary"] = fit(label, x, y, 18)
                         if info["summary"]:
                             break
                     if info["summary"]:
@@ -326,12 +365,12 @@ def vision(png, groups):
 Identify glass groups on this displayed page by composition, laminate, coating, spacer width
 and warm edge vs ordinary spacer. Check visible pieces and stated total square metres against
 the supplied groups. Never infer missing facts or prices. Return JSON {"spots":[{"index":0,
-"x":0.1,"y":0.4,"size":12,"confidence":0.95,"review":""}]}.
-Use supplied indexes and choose an italic font size from 9 to 15 points matching the available width.
+"x":0.1,"y":0.4,"size":18,"confidence":0.95,"review":""}]}.
+Use supplied indexes and prefer 18 point italic text.
 If a clear candidate in PDF points is supplied, prefer it when visually suitable.
 Use an empty review string unless there is a specific factual discrepancy.
-Only suggest clear white space directly below the matching description
-for one line 150 by 20 PDF points, away from table lines, logos, text and other marks.
+Align with the left edge of the glass description, below the last row of that group,
+level with its m2 subtotal. Use clear space for one line 190 by 28 PDF points, away from table lines, logos, text and other marks.
 Coordinates are fractions of displayed width and height from top left. Omit uncertain matches."""
     return _read_image(png, groups, prompt)["spots"]
 
@@ -412,7 +451,7 @@ def assist(data, number, groups, targets=None, hints=None):
                 ):
                     continue
                 pt = spot.get("size", 12)
-                if type(pt) != int or not 9 <= pt <= 15:
+                if type(pt) != int or not 9 <= pt <= 18:
                     continue
                 if any(
                     type(spot[k]) not in (float, int) or not 0 <= spot[k] <= 1

@@ -337,8 +337,8 @@ def test_automatic_keli_print_ready(platform, monkeypatch):
     assert seen and seen[0][0]["candidate"]["page"] == 1
     assert "rates" not in seen[0][0]
     assert not auto["warnings"] and not auto["missing"]
-    assert auto["ai_placed"] == [0]
-    assert auto["places"] == [dict(page=1, x=60, y=354, size=14)]
+    assert auto["ai_placed"] == []
+    assert auto["places"] == [dict(page=1, x=52, y=569, size=18)]
     assert auto["result"]["labels"] == ["7.15 × 5800 = 41470"]
     token = auto["result"]["id"]
     assert c.post(url + "/generate").json()["result"]["id"] == token
@@ -351,7 +351,7 @@ def test_automatic_keli_print_ready(platform, monkeypatch):
         for line in block.get("lines", [])
         for s in line["spans"]
     ]
-    assert any("41470" in s["text"] and s["size"] == 14 for s in spans)
+    assert any("41470" in s["text"] and s["size"] == 18 for s in spans)
 
 
 def test_auto_review_and_outage(platform, monkeypatch):
