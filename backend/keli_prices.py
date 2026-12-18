@@ -1,6 +1,7 @@
 """KELI's finished-unit selling rates in ALL/m², separate from component costs."""
 
 import re
+from dataclasses import dataclass
 
 # Package thickness is part of the match. Selling rates live in the factory database.
 THICKNESS = {
@@ -33,20 +34,66 @@ THICKNESS = {
 }
 
 
+@dataclass(frozen=True)
+class Assembly:
+    key: str
+    standard: str
+    panes: tuple[str, ...]
+    widths: tuple[int, ...]
+    warm_count: int
+
+
 def assembly(key):
-    """Accept only complete two-pane descriptions with a known spacer."""
+    """Validate the complete composition before looking up any component price."""
     match = re.fullmatch(
-        r"(?:2 VETRI )?((?:33\.1|4)(?:F|LOWE|SANT))\+(\d{2})(?:MM)?(CALDO)?\+"
-        r"((?:33\.1|4)(?:F|LOWE|SANT))(?:\s*\(?(\d{2})MM\)?)?",
+        r"(?:(2|3) VETRI )?((?:33\.1|4)(?:F|LOWE|SANT)"
+        r"(?:\+\d{1,2}(?:MM)?(?:CALDO)?\+(?:33\.1|4)(?:F|LOWE|SANT)){1,2})"
+        r"(?:\((\d{2})MM\)|\s*(\d{2})MM)?",
         key,
     )
     if not match:
         return None
-    left, width, warm, right, total = match.groups()
-    base = f"{left}+{width}+{right}"
-    if base not in THICKNESS or (total and int(total) != THICKNESS[base]):
+    count, core, wrapped, bare = match.groups()
+    tokens = core.replace("MM", "").split("+")
+    panes = tuple(tokens[::2])
+    widths = tuple(int(t.removesuffix("CALDO")) for t in tokens[1::2])
+    if count and int(count) != len(panes):
         return None
-    return base, bool(warm)
+    for i, width in enumerate(widths):
+        tokens[2 * i + 1] = str(width) + (
+            "CALDO" if tokens[2 * i + 1].endswith("CALDO") else ""
+        )
+    canonical = "+".join(tokens)
+    standard = canonical.replace("CALDO", "")
+    # KELI labels a single laminate + 4 mm as 10 mm of panes, two laminates as 14.
+    laminates = sum(pane.startswith("33.1") for pane in panes)
+    nominal = sum(widths) + 4 * len(panes) + (2 if laminates == 1 else 3 * laminates)
+    if (wrapped or bare) and int(wrapped or bare) != THICKNESS.get(standard, nominal):
+        return None
+    return Assembly(
+        canonical,
+        standard,
+        panes,
+        widths,
+        canonical.count("CALDO"),
+    )
+
+
+def component_prices(product, catalog):
+    """Use the agreed factory defaults without changing any other customer's prices."""
+    parts = []
+    for i, pane in enumerate(product.panes):
+        name = pane.lower().replace("sant", "satinato")
+        price = 2000 if pane == "4SANT" else catalog["glassPrices"].get(name)
+        if not price:
+            return None
+        parts.append(price)
+        if i < len(product.widths):
+            spacer = catalog["spacerPrices"].get(product.widths[i], {}).get("normal")
+            if not spacer:
+                return None
+            parts.append(spacer)
+    return parts
 
 
 def is_keli(order, header):

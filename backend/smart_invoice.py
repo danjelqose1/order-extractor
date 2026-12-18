@@ -26,12 +26,12 @@ def normalize(label):
     s = re.sub(r"(?<![A-Z])LOW[ -]*E\b", "LOWE", s)
     s = re.sub(r"(?<![A-Z])WARM[ -]*EDGE\b", "CALDO", s)
     s = re.sub(r"(?<=\d)\s+(?=CALDO\b|LOWE\b|F\b|MM\b)", "", s)
-    s = re.sub(r"(?<![A-Z])SANTINAT(?:O)?\b", "SANT", s)
+    s = re.sub(r"(?<![A-Z])(?:SATIN(?:ATO?)?|SANTINAT(?:O)?)\b", "SANT", s)
     s = re.sub(r"(?<=\d)\s+(?=SANT\b)", "", s)
     s = re.sub(r"(?<![\d.])33(?=SANT\b|LOWE\b)", "33.1", s)
     s = re.sub(r"(?<![\d.])3\s*/\s*3(?:\.1)?(?=F\b|SANT\b|LOWE\b)", "33.1", s)
     s = re.sub(r"\s*([+()])\s*", r"\1", s)
-    s = re.sub(r"\+(\d{2})(?:MM)?\+?CALDO\+", r"+\1CALDO+", s)
+    s = re.sub(r"\+(\d{1,2})(?:MM)?\+?CALDO\+", r"+\1CALDO+", s)
     return s
 
 
@@ -225,7 +225,7 @@ def calculate(groups, draft):
     )
 
 
-def router(db, detail):
+def router(db, detail, catalog):
     api = APIRouter(prefix="/orders/{order_id}/smart-pdf")
 
     def visual_issuer(data, identify):
@@ -298,7 +298,7 @@ def router(db, detail):
                 )
             ]
 
-    def lookup_rate(session, glass, customer):
+    def lookup_rate(session, glass, customer, group=None):
         key = (glass, customer)
         if glass == "CALDO":
             return key, None, ""
@@ -308,15 +308,30 @@ def router(db, detail):
         product = keli_prices.assembly(glass)
         if not product:
             return key, None, ""
-        base, warm = product
-        key = (re.sub(r"\+(\d+)\+", r"+\1CALDO+", base) if warm else base, customer)
+        key = (product.key, customer)
         rule = session.get(db.SmartPrice, key)
-        if warm and not rule:
-            standard = session.get(db.SmartPrice, (base, customer))
+        if rule:
+            return key, rule, rule.rate
+        if product.warm_count:
             extra = session.get(db.SmartPrice, ("CALDO", customer))
-            if standard and extra:
-                return key, None, display(D(standard.rate) + D(extra.rate))
-        return key, rule, rule.rate if rule else ""
+            if not extra:
+                return key, None, ""
+            standard = session.get(db.SmartPrice, (product.standard, customer))
+            if standard:
+                return (
+                    key,
+                    None,
+                    display(D(standard.rate) + product.warm_count * D(extra.rate)),
+                )
+        parts = keli_prices.component_prices(product, catalog)
+        if not parts:
+            return key, None, ""
+        if product.warm_count:
+            parts.extend([extra.rate] * product.warm_count)
+        amounts = [D(str(part)) for part in parts]
+        if group is not None:
+            group["component_prices"] = [display(n) for n in amounts]
+        return key, None, display(sum(amounts))
 
     def prepare_info(data, info):
         with smart_pdf.document(data) as doc:
@@ -334,7 +349,7 @@ def router(db, detail):
                         scope == "all" and customer == "keli"
                     ):
                         continue
-                    _, _, rate = lookup_rate(session, g["key"], client)
+                    _, _, rate = lookup_rate(session, g["key"], client, g)
                     if rate:
                         g["rates"][scope] = rate
         return info

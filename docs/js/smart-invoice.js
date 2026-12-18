@@ -285,6 +285,11 @@ async function openSmartInvoice(id) {
     marks();
   });
   window.addEventListener("resize", marks);
+  function rateSource(group, fallback) {
+    return group.component_prices
+      ? "KELI components · " + group.component_prices.join(" + ") + " = " + group.rates.customer + " ALL/m²"
+      : fallback;
+  }
   function refresh() {
     if (token) return;
     const seq = ++revision;
@@ -298,7 +303,7 @@ async function openSmartInvoice(id) {
         ? "Enter a price"
         : e.rate === match
           ? g.rates.customer
-            ? "Customer rate"
+            ? rateSource(g, "Customer rate")
             : "Standard rate"
           : "Manual rate";
       $("source" + i).textContent = source + " · Billable " + (e.override || g.area || "?") + " m²";
@@ -449,7 +454,7 @@ async function openSmartInvoice(id) {
             value("rate" + i) !== rate
               ? "Manual price"
               : info.customer === "keli"
-                ? "KELI rate"
+                ? esc(rateSource(g, "KELI rate"))
                 : g.rates.customer
                   ? "Customer rate"
                   : "Standard rate";

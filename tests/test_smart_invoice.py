@@ -444,7 +444,9 @@ def test_auto_multiple_groups_and_summary(platform, monkeypatch):
     assert result["summary"]["page"] == 2
 
 
-def test_only_missing_rate_requires_input(platform, monkeypatch):
+def test_missing_assembly_uses_components_and_unknown_supplement_requires_input(
+    platform, monkeypatch
+):
     import smart_pdf
     from smart_invoice_qa_server import seed_reference
 
@@ -454,6 +456,12 @@ def test_only_missing_rate_requires_input(platform, monkeypatch):
         session.delete(session.get(db.SmartPrice, ("33.1F+18+4LOWE", "keli")))
     monkeypatch.setattr(smart_pdf, "vision", lambda *args: [])
     url = "/orders/1/smart-pdf"
+    info = c.post(url + "/generate").json()
+    assert info["groups"][0]["component_prices"] == ["2500", "800", "2000", "300"]
+    assert info["result"]["total"] == "40040"
+    with db.get_session() as session:
+        session.delete(session.get(db.SmartPrice, ("CALDO", "keli")))
+    assert c.post(url + "/save/" + info["result"]["id"]).status_code == 409
     info = c.post(url + "/generate").json()
     assert len(info["missing"]) == 1 and "ALL/m²" in info["missing"][0]
     assert info["places"][0] and not info["warnings"] and "result" not in info
@@ -555,3 +563,42 @@ def test_sol_multi_group_columns(platform, monkeypatch):
         ),
     )
     assert all(s in fitz.open(stream=pdf, filetype="pdf")[0].get_text() for s in labels)
+
+
+def test_keli_missing_combinations(platform):
+    c, db = platform
+    labels = [
+        "2 VETRI 4 Satinato +20+ 4LOWE (28MM)",
+        "4SANT + 20 CALDO + 4LOWE",
+        "33.1F + 18 + 4SANT",
+        "33.1F + 20 CALDO + 4SANT",
+        "4F+6+4F (14MM)",
+        "3 VETRI 4F+12CALDO+4F+12CALDO+4F (36MM)",
+        "4F+11+4F",
+        "4F+12+4LOWE (28MM)",
+        "4F+18+6F",
+        "3 VETRI 4F+20+4LOWE",
+    ]
+    url, _ = seed(db, [labels[i : i + 3] for i in range(0, len(labels), 3)])
+    assert not any(g["rates"] for g in c.get(url).json()["groups"])
+    with db.get_session() as session:
+        session.get(db.Order, 1).client_name = "KELI"
+    groups = c.get(url).json()["groups"]
+    assert [g["rates"].get("customer") for g in groups] == [
+        "4900",
+        "5200",
+        "1234",
+        "1534",
+        "2500",
+        "4600",
+        None,
+        None,
+        None,
+        None,
+    ]
+    assert groups[0]["component_prices"] == ["2000", "900", "2000"]
+    assert "component_prices" not in groups[2]
+    with db.get_session() as session:
+        session.add(db.SmartPrice(customer="keli", glass="4SANT+20+4LOWE", rate="1111"))
+    updated = c.get(url).json()["groups"]
+    assert [g["rates"]["customer"] for g in updated[:2]] == ["1111", "1411"]

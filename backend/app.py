@@ -4836,7 +4836,7 @@ def _smart_pdf_source(order_id: int) -> Dict[str, Any]:
     return order
 
 
-app.include_router(smart_invoice.router(db_module, _smart_pdf_source))
+app.include_router(smart_invoice.router(db_module, _smart_pdf_source, _default_price_config()))
 
 
 @app.post("/api/smart-pdf/keli-prices")
