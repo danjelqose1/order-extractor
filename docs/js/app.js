@@ -1168,6 +1168,7 @@ const telegramPdfTitle = document.getElementById("telegramPdfTitle");
 const telegramPdfMeta = document.getElementById("telegramPdfMeta");
 const telegramPdfFrame = document.getElementById("telegramPdfFrame");
 const telegramPdfPrintBtn = document.getElementById("telegramPdfPrint");
+const telegramPdfEnhancedBtn = document.getElementById("telegramPdfEnhanced");
 const telegramPdfDownloadLink = document.getElementById("telegramPdfDownload");
 const telegramPdfCloseBtn = document.getElementById("telegramPdfClose");
 
@@ -11942,6 +11943,7 @@ function renderTelegramFiles(){
         <a class="btn small" href="${escapeHtml(downloadUrl)}" download="${escapeHtml(file.original_filename || "")}">Download</a>
         ${isExactDuplicate && file.duplicate_of_file_id ? `<button type="button" class="btn small" data-telegram-action="view" data-id="${escapeHtml(file.duplicate_of_file_id)}">Open original</button>` : ""}
         <button type="button" class="btn small" data-telegram-action="print" data-id="${escapeHtml(file.id)}">Print</button>
+        <button type="button" class="btn small" data-telegram-action="print-enhanced" data-id="${escapeHtml(file.id)}" ${linkedOrderId ? 'title="Print the linked order with prices"' : 'disabled title="No linked order yet"'}>Print Enhanced</button>
 	        ${file.touched ? `<button type="button" class="btn small" disabled>Touched</button>` : `<button type="button" class="btn small" data-telegram-action="touch" data-id="${escapeHtml(file.id)}">Mark touched</button>`}
 	        ${linkedOrderId ? `<button type="button" class="btn small" data-telegram-action="order" data-id="${escapeHtml(file.id)}" data-order-id="${escapeHtml(linkedOrderId)}">Open linked order</button>` : `<button type="button" class="btn small" disabled title="No linked order yet" aria-label="No linked order yet">Open linked order</button>`}
         ${file.linked_order_id && !isExactDuplicate ? `<button type="button" class="btn small" data-telegram-action="labels" data-id="${escapeHtml(file.id)}">Print Labels</button>` : `<button type="button" class="btn small" disabled title="${isExactDuplicate ? "Exact duplicate" : "No linked order yet"}" aria-label="${isExactDuplicate ? "Exact duplicate" : "No linked order yet"}">Print Labels</button>`}
@@ -12336,6 +12338,7 @@ async function openTelegramPdf(file){
   const controller = new AbortController();
   telegramPreviewRequest = controller;
   telegramFilesState.selectedFile = file;
+  if (telegramPdfEnhancedBtn) telegramPdfEnhancedBtn.disabled = !file.linked_order_id;
   telegramPdfTitle.textContent = file.original_filename || "Telegram PDF";
   telegramPdfMeta.textContent = `${formatDate(file.received_at)} • ${file.telegram_sender_name || file.telegram_chat_id || "Telegram"} • ${formatFileSize(file.file_size)}`;
   telegramPdfDownloadLink.href = telegramFileUrl(file.download_url);
@@ -15768,6 +15771,8 @@ if (telegramFilesListEl){
     if (!file) return;
     if (action === "print"){
       printTelegramOriginalPdf(file);
+    }else if (action === "print-enhanced"){
+      printEnhancedInvoice(file);
     }else if (action === "touch"){
       markTelegramFileTouched(file.id);
     }else if (action === "labels"){
@@ -15789,6 +15794,13 @@ if (telegramPdfPrintBtn){
   telegramPdfPrintBtn.addEventListener("click", () => {
     const file = telegramFilesState.selectedFile;
     printTelegramOriginalPdf(file);
+  });
+}
+if (telegramPdfEnhancedBtn){
+  telegramPdfEnhancedBtn.addEventListener("click", () => {
+    const file = telegramFilesState.selectedFile;
+    closeTelegramPdf();
+    printEnhancedInvoice(file);
   });
 }
 

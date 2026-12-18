@@ -14,9 +14,52 @@ const assert = require("node:assert/strict");
       Element.prototype.setPointerCapture = undefined;
     });
     await page.route("https://**/*", (route) => route.abort());
+    const files = [
+      { id: 91, original_filename: "Example.pdf", linked_order_id: 1 },
+      { id: 92, original_filename: "Unlinked.pdf" },
+    ];
+    await page.route("**/telegram-files?*", (route) => route.fulfill({ json: { items: files } }));
+    await page.route("**/telegram-files/91/mark-pdf-printed", (route) =>
+      route.fulfill({ json: { file: files[0] } }),
+    );
+    // Exercise the real popup and PDF load, intercepting print before it reaches a printer.
+    await page.addInitScript(() => {
+      const open = window.open.bind(window);
+      window.open = (...args) => {
+        const popup = open(...args);
+        if (!popup) return popup;
+        const create = popup.document.createElement.bind(popup.document);
+        popup.document.createElement = (tag) => {
+          const el = create(tag);
+          if (tag === "iframe")
+            el.addEventListener("load", () => {
+              el.contentWindow.print = () => (el.dataset.printed = "yes");
+            });
+          return el;
+        };
+        return popup;
+      };
+    });
+    async function enhanced() {
+      await page.click('[data-tab="telegram"]');
+      const button = page.locator('[data-telegram-action="print"] + [data-telegram-action="print-enhanced"]');
+      assert.ok(await button.last().isDisabled());
+      const popup = page.waitForEvent("popup");
+      const file = page.waitForResponse((r) => r.url().includes("/orders/1/smart-pdf/file/"));
+      const marked = page.waitForRequest("**/telegram-files/91/mark-pdf-printed");
+      await button.first().click();
+      const viewer = await popup;
+      await viewer.waitForSelector('iframe[data-printed="yes"][src^="blob:"]');
+      await marked;
+      assert.equal((await file).headers()["content-type"], "application/pdf");
+      assert.equal(await page.locator(".smart-layer").count(), 0);
+      await viewer.close();
+      return (await file).url();
+    }
     await page.goto("http://127.0.0.1:5500/");
     await page.fill("#platformAccessCode", process.env.PLATFORM_TEST_CODE);
     await page.press("#platformAccessCode", "Enter");
+    const original = await enhanced();
     await page.click('[data-tab="history"]');
     await page.click(".history-row-actions summary");
     await page.click('[data-action="smart-invoice"]');
@@ -48,7 +91,11 @@ const assert = require("node:assert/strict");
     await page.screenshot({ path: "/tmp/smart-preview.png" });
     const download = page.waitForEvent("download");
     await page.click("#si-download");
-    await page.locator("#si-history").getByText(/42900 ALL/).first().waitFor();
+    await page
+      .locator("#si-history")
+      .getByText(/42900 ALL/)
+      .first()
+      .waitFor();
     assert.match((await download).suggestedFilename(), /priced-.*pdf/);
     const popup = page.waitForEvent("popup");
     await page.locator("#si-history button:last-of-type").first().click();
@@ -57,6 +104,27 @@ const assert = require("node:assert/strict");
     await viewer.close();
     await page.click("#si-close");
     await page.waitForSelector(".smart-badge");
+    const revised = await enhanced();
+    assert.notEqual(revised, original);
+    assert.equal(await enhanced(), revised);
+    await page.screenshot({ path: "/tmp/smart-documents.png" });
+    // Simulate a new order that needs a rate. Keep the real editor and history calls.
+    await page.route("**/smart-pdf/generate?prefer_saved=true", async (route) => {
+      const response = await route.fetch({
+        url: route.request().url().split("/generate")[0],
+        method: "GET",
+        postData: "",
+      });
+      const info = await response.json();
+      info.groups[0].rates = {};
+      info.missing = ["Enter the missing rate."];
+      await route.fulfill({ json: info });
+    });
+    const pending = page.waitForEvent("popup");
+    await page.locator('[data-telegram-action="print-enhanced"]').first().click();
+    await page.waitForSelector("#si-rate0");
+    assert.equal(await page.inputValue("#si-rate0"), "");
+    assert.ok((await pending).isClosed());
   } catch (e) {
     await page.screenshot({ path: "/tmp/smart-error.png" });
     throw e;

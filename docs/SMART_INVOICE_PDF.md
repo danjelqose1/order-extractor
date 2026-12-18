@@ -1,5 +1,11 @@
 # Smart Invoice PDF
 
+## Print from Documents
+
+Choose **Print Enhanced** beside **Print** on a linked Telegram file or in its preview. The browser opens the latest saved priced PDF for the current order revision and requests printing. Manual prices and positions are preserved. If the browser blocks printing, use **Open priced PDF in viewer**. Regular **Print** still opens the original.
+
+If the order has changed or has no saved invoice, the app prepares a new one. It saves and prints a complete invoice automatically. If figures, rates or placement need review, the editor opens first. To update the layout or prices of a previously saved invoice, generate a new version from Orders.
+
 ## Price an order
 
 1. Select **Orders → Actions → Generate Invoice PDF**. The platform matches prices, reads the original PDF, fits the calculations and opens **Ready to print**. Each distinct composition receives one calculation covering all its pieces. Multiple groups also get a total on the last page.
@@ -28,7 +34,7 @@ The existing platform session protects `/orders/{order_id}/smart-pdf` and its su
 
 `backend/smart_pdf.py` uses the original page content and adds embedded blue italic text. Pages are rendered on demand for the editor and final preview. Placement uses displayed page coordinates and checks text, widgets, annotations, rendered ink, margins and other calculations. Preview images stay in a bounded in-memory cache while the editor is open.
 
-The authenticated `POST /orders/{order_id}/smart-pdf/generate` route automatically requests placement and font size through the existing server-side OpenAI client. It sends relevant rendered pages, group descriptions, quantities, areas and candidate positions. It validates the returned coordinates and font size against the rendered page and actual glyph measurements. A recent successful AI layout can be reused for the same order version and rates. Set `OPENAI_API_KEY` for that option. Letterhead recognition and layout use `gpt-6.2-sol` through the Responses API. On multi-group KELI tables the renderer searches within each matched glass section at 18 pt before reducing the size. Suggestions cannot change prices or order figures. If vision is unavailable, a safe text-layer match can still produce a print-ready PDF. Otherwise the application requests placement.
+The authenticated `POST /orders/{order_id}/smart-pdf/generate` route automatically requests placement and font size through the existing server-side OpenAI client. It sends relevant rendered pages, group descriptions, quantities, areas and candidate positions. It validates the returned coordinates and font size against the rendered page and actual glyph measurements. A recent successful AI layout can be reused for the same order version and rates. Set `OPENAI_API_KEY` for that option. Letterhead recognition and layout use `gpt-6.2-sol` through the Responses API. On KELI tables the renderer tries 18 pt directly below each glass description, including wrapped thickness lines. Short sections can use space alongside the subtotal. The renderer checks the available space within each section before reducing the size. Suggestions cannot change prices or order figures. If vision is unavailable, a safe text-layer match can still produce a print-ready PDF. Otherwise the application requests placement.
 
 ## Local checks
 

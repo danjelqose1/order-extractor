@@ -202,7 +202,7 @@ def suggest(doc, groups, normalize):
 
 def glass_sections(page, groups, normalize):
     """Match each printed glass row independently of the horizontal table lines."""
-    if page.rotation or len(groups) < 2:
+    if page.rotation:
         return {}
     words = page.get_text("words")
     columns = [w[0] for w in words if w[4].upper() == "POSIZIONE"]
@@ -225,9 +225,20 @@ def glass_sections(page, groups, normalize):
         if len(matches) != 1:
             continue
         bottom = heads[n + 1][1] if n + 1 < len(heads) else page.rect.height - 35
+        # The thickness often wraps onto a second line in the glass column.
+        end = max(w[3] for w in row)
+        continuation = sorted(
+            w
+            for w in words
+            if w[0] < right - 2 and end + 2 < w[3] < min(end + 20, bottom)
+        )
+        if re.fullmatch(
+            r"\(\d+(?:[.,]\d+)?MM\)", normalize(" ".join(w[4] for w in continuation))
+        ):
+            end = max(w[3] for w in continuation)
         sections[matches[0]] = (
             round(row[0][0]),
-            round(max(w[3] for w in row)) + 4,
+            round(end) + 4,
             right,
             bottom,
         )
@@ -313,10 +324,16 @@ def automatic_layout(data, info, labels, normalize):
                 if i in sections:
                     x, top, right, bottom = sections[i]
                     # Search at full size before shrinking. Reserve each group's own column.
-                    first = groups[i].get("anchor") or proposals.get(i) or locations[i]
-                    preferred = (
-                        first["y"] if first and first["page"] == number else top + 14
-                    )
+                    # Keep the calculation close to its heading. A short group may
+                    # only have room alongside its subtotal, below the divider.
+                    preferred = top + 6
+                    anchor = groups[i].get("anchor")
+                    if (
+                        anchor
+                        and anchor["page"] == number
+                        and top <= anchor["y"] < preferred + 40
+                    ):
+                        preferred = anchor["y"]
                     ys = sorted(
                         range(top, int(bottom)), key=lambda y: abs(y - preferred)
                     )
@@ -434,11 +451,11 @@ and warm edge vs ordinary spacer. Check visible pieces and stated total square m
 the supplied groups. Never infer missing facts or prices. Return JSON {"spots":[{"index":0,
 "x":0.1,"y":0.4,"size":18,"confidence":0.95,"review":""}]}.
 Use supplied indexes and prefer 18 point italic text.
-If a clear candidate in PDF points is supplied, prefer it when visually suitable.
 Use an empty review string unless there is a specific factual discrepancy.
-Align with the left edge of the glass description, below the last row of that group,
-level with its m2 subtotal. If another description follows, use the free area
-between this description and its subtotal. Never cross into another group. Use clear space for one line 190 by 28 PDF points, away from table lines, logos, text and other marks.
+Align with the left edge of the glass description, directly below its last line
+(including any wrapped thickness), with about 10 points of space. Prefer this over
+a supplied subtotal candidate. Only use the m2 subtotal if the group is too short.
+Never cross into another group. Use clear space for one line 190 by 28 PDF points, away from table lines, logos, text and other marks.
 Coordinates are fractions of displayed width and height from top left. Omit uncertain matches."""
     return _read_image(png, groups, prompt)["spots"]
 

@@ -1,6 +1,94 @@
 // Classic script, server-rendered PDF pages and ordinary mouse events for factory PCs.
-async function openSmartInvoice(id) {
+function smartInvoiceRequests(id) {
   const base = API_BASE + "/orders/" + encodeURIComponent(id) + "/smart-pdf";
+  return async function request(path, body, binary) {
+    const options = body
+      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+      : {};
+    const controller = window.AbortController ? new AbortController() : null;
+    if (controller) options.signal = controller.signal;
+    const timeout = controller && setTimeout(() => controller.abort(), 45000);
+    let res;
+    try {
+      res = await fetch(base + path, options);
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
+    if (!res.ok) {
+      const error = await res.json().catch(() => ({}));
+      throw new Error(
+        typeof error.detail === "string" ? error.detail : "Check the values and retry (" + res.status + ")."
+      );
+    }
+    return binary ? res.blob() : res.json();
+  };
+}
+
+function markInvoiceSaved(id) {
+  const order = historyState.items.find((o) => String(o.id) === String(id));
+  if (order) order.has_priced_pdf = true;
+  renderOrdersList();
+}
+
+async function printEnhancedInvoice(file) {
+  const id = file?.linked_order_id;
+  if (!id || document.querySelector(".smart-layer")) return;
+  const win = window.open("", "_blank");
+  if (!win) {
+    setTelegramFilesStatus("Allow pop-ups to print the enhanced invoice.");
+    return;
+  }
+  win.opener = null;
+  win.document.title = "Smart Invoice PDF";
+  win.document.body.textContent = "Preparing the priced PDF…";
+  const request = smartInvoiceRequests(id);
+  try {
+    const info = await request("/generate?prefer_saved=true", {});
+    if (win.closed) return;
+    if (!info.saved_id && !info.result) {
+      win.close();
+      return openSmartInvoice(id, info);
+    }
+    let token = info.saved_id;
+    if (!token) {
+      token = (await request("/save/" + info.result.id, {})).id;
+      markInvoiceSaved(id);
+    }
+    const blob = await request("/file/" + token, null, true);
+    if (win.closed) return;
+    // Keep the PDF available in the popup if the browser blocks automatic printing.
+    const doc = win.document;
+    const link = doc.createElement("a");
+    link.href = win.URL.createObjectURL(blob);
+    link.textContent = "Open priced PDF in viewer";
+    const frame = doc.createElement("iframe");
+    frame.title = doc.title;
+    frame.style.cssText = "display:block;width:100%;height:calc(100vh - 44px);border:0";
+    frame.onload = () => {
+      try {
+        frame.contentWindow.focus();
+        frame.contentWindow.print();
+      } catch {
+        win.location.replace(link.href);
+      }
+    };
+    frame.src = link.href;
+    doc.body.textContent = "";
+    doc.body.append(link, frame);
+  } catch (error) {
+    if (!win.closed) win.close();
+    setTelegramFilesStatus(error.message || "Could not print the enhanced invoice.");
+    return;
+  }
+  try {
+    await markTelegramFilePdfPrinted(file.id);
+  } catch {
+    setTelegramFilesStatus("Invoice opened, but the PDF printed status could not be saved.");
+  }
+}
+
+async function openSmartInvoice(id, prepared) {
+  const request = smartInvoiceRequests(id);
   const esc = escapeHtml;
   if (document.querySelector(".smart-layer")) return;
   const modal = document.createElement("div");
@@ -69,28 +157,6 @@ async function openSmartInvoice(id) {
   $("close").focus();
   document.addEventListener("keydown", escape);
 
-  async function request(path, body, binary) {
-    const options = body
-      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-      : {};
-    const controller = window.AbortController ? new AbortController() : null;
-    if (controller) options.signal = controller.signal;
-    const timeout = controller && setTimeout(() => controller.abort(), 45000);
-    let res;
-    try {
-      res = await fetch(base + path, options);
-    } finally {
-      if (timeout) clearTimeout(timeout);
-    }
-    if (!res.ok) {
-      const error = await res.json().catch(() => ({}));
-      throw new Error(
-        typeof error.detail === "string" ? error.detail : "Check the values and retry (" + res.status + ")."
-      );
-    }
-    return binary ? res.blob() : res.json();
-  }
-
   async function output(row, win) {
     const blob = await request("/file/" + row.id, null, true);
     const link = URL.createObjectURL(blob);
@@ -137,7 +203,7 @@ async function openSmartInvoice(id) {
   }
   const historyReady = history().catch(fail);
   try {
-    info = await request("/generate", {});
+    info = prepared || (await request("/generate", {}));
   } catch (error) {
     $("name").textContent = "Order " + id;
     fail(error);
@@ -496,9 +562,7 @@ async function openSmartInvoice(id) {
           close();
           openSmartInvoice(id);
         };
-        const order = historyState.items.find((o) => String(o.id) === String(id));
-        if (order) order.has_priced_pdf = true;
-        renderOrdersList();
+        markInvoiceSaved(id);
         note("Saved to this order.");
         if (action !== "save") await output(row, win);
         await historyReady;

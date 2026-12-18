@@ -791,7 +791,7 @@
     .telegram-live-status.connected .telegram-live-dot{background:#22c55e}
     .telegram-live-status.reconnecting .telegram-live-dot{background:#f59e0b}
     .telegram-files-list{display:flex;flex-direction:column;gap:10px}
-    .telegram-file-card{border:1px solid var(--border);border-radius:12px;background:#fff;padding:12px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center}
+    .telegram-file-card{border:1px solid var(--border);border-radius:12px;background:#fff;padding:12px;display:grid;grid-template-columns:minmax(38%,1fr) minmax(0,max-content);gap:12px;align-items:center}
     .telegram-file-card.untouched{border-color:#bfdbfe;background:#f8fbff}
     .telegram-file-card.duplicate{border-color:#fca5a5;background:#fffafa}
     .telegram-file-card.possible-duplicate{border-color:#f59e0b;background:#fffbeb}

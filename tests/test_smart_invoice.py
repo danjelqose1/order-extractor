@@ -136,6 +136,9 @@ def test_workflow(platform):
     revised = client.post(url + "/preview", json=payload).json()
     assert revised["total"] == "16032.5"
     assert client.post(url + "/save/" + revised["id"]).is_success
+    assert client.post(url + "/generate?prefer_saved=true").json() == {
+        "saved_id": revised["id"]
+    }
     assert client.get(url).json()["groups"][0]["rates"]["all"] == "5300"
     assert client.get(url + "/file/" + token).content == pdf
     other, _ = seed(db, [[PLAIN]])
@@ -338,7 +341,8 @@ def test_automatic_keli_print_ready(platform, monkeypatch):
     assert "rates" not in seen[0][0]
     assert not auto["warnings"] and not auto["missing"]
     assert auto["ai_placed"] == []
-    assert auto["places"] == [dict(page=1, x=52, y=569, size=18)]
+    # Immediately below the wrapped (28MM) line, far above the subtotal.
+    assert auto["places"] == [dict(page=1, x=52, y=347, size=18)]
     assert auto["result"]["labels"] == ["7.15 × 5800 = 41470"]
     token = auto["result"]["id"]
     assert c.post(url + "/generate").json()["result"]["id"] == token
@@ -352,6 +356,24 @@ def test_automatic_keli_print_ready(platform, monkeypatch):
         for s in line["spans"]
     ]
     assert any("41470" in s["text"] and s["size"] == 18 for s in spans)
+
+
+def test_enhanced_requires_current_source(platform, monkeypatch):
+    import smart_pdf
+    from smart_invoice_qa_server import seed_reference
+
+    c, db = platform
+    seed_reference(db)
+    monkeypatch.setattr(smart_pdf, "assist", lambda *args, **kwargs: None)
+    url = "/orders/1/smart-pdf"
+    direct = url + "/generate?prefer_saved=true"
+    token = c.post(direct).json()["result"]["id"]
+    assert c.post(url + "/save/" + token).is_success
+    assert c.post(direct).json() == {"saved_id": token}
+    with db.get_session() as session:
+        session.get(db.Order, 1).client_name = "Changed order"
+    assert c.post(direct).json()["result"]["id"] != token
+    assert len(c.get(url + "/history").json()) == 1
 
 
 def test_auto_review_and_outage(platform, monkeypatch):
@@ -510,6 +532,24 @@ def test_automatic_image_letterhead(platform, monkeypatch):
         assert not c.post(other + "/generate").json()["groups"][0]["rates"]
 
 
+def test_short_glass_section_keeps_subtotal(platform, monkeypatch):
+    import smart_pdf, smart_invoice
+
+    monkeypatch.setattr(smart_pdf, "assist", lambda *args, **kwargs: None)
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((228, 300), "POSIZIONE")
+    page.insert_text((42, 320), "2 VETRI 4F +20+ 4LOWE", fontsize=9)
+    page.draw_line((42, 343), (550, 343))
+    anchor = dict(page=1, x=42, y=355, size=18)
+    group = dict(key="4F+20+4LOWE", anchor=anchor)
+    info = dict(groups=[group], places=[None], pages=[[595, 842]])
+    smart_pdf.automatic_layout(
+        doc.tobytes(), info, ["0.77 × 4321 = 3327"], smart_invoice.normalize
+    )
+    assert info["places"] == [anchor]
+
+
 def test_sol_multi_group_columns(platform, monkeypatch):
     import smart_pdf, smart_invoice, llm
     from unittest.mock import Mock
@@ -541,6 +581,7 @@ def test_sol_multi_group_columns(platform, monkeypatch):
                 pieces=1,
                 area="1",
                 page=1,
+                anchor=dict(page=1, x=42, y=subtotal, size=18),
             )
         )
     data = doc.tobytes()
@@ -550,7 +591,7 @@ def test_sol_multi_group_columns(platform, monkeypatch):
     assert create.call_args.kwargs["model"] == "gpt-6.2-sol"
     assert create.call_args.kwargs["store"] is False
     first, second = info["places"]
-    assert 320 < first["y"] < 450 and 480 < second["y"] < 570
+    assert 330 <= first["y"] <= 340 and 490 <= second["y"] <= 500
     assert first["x"] == second["x"] == 42
     assert first["size"] == second["size"] == 18
     pdf = smart_pdf.annotate(

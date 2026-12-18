@@ -18,6 +18,7 @@ import keli_prices
 
 D = Decimal
 TTL = 3600
+LAYOUT_VERSION = 4
 PRIVATE = {"Cache-Control": "private, no-store"}
 
 
@@ -359,8 +360,20 @@ def router(db, detail, catalog):
         return prepare_info(*source(order_id))
 
     @api.post("/generate")
-    def generate(order_id: int):
+    def generate(order_id: int, prefer_saved: bool = False):
         data, info = source(order_id, identify=True)
+        PDF = db.PricedPDF
+        if prefer_saved:
+            # Reprint the operator's latest revision, including manual rates and placement.
+            with db.read_session() as session:
+                latest = session.execute(
+                    select(PDF.id, PDF.snapshot)
+                    .where(PDF.order_id == order_id, PDF.saved.is_not(None))
+                    .order_by(PDF.saved.desc(), literal_column("rowid").desc())
+                    .limit(1)
+                ).first()
+                if latest and json.loads(latest.snapshot)["version"] == info["version"]:
+                    return {"saved_id": latest.id}
         prepare_info(data, info)
         entries = []
         for group in info["groups"]:
@@ -369,7 +382,6 @@ def router(db, detail, catalog):
         draft = Draft(version=info["version"], entries=entries)
         quote = calculate(info["groups"], draft)
         # Reuse a validated visual placement only for the same order, PDF, rows and rates.
-        PDF = db.PricedPDF
         with db.read_session() as session:
             recent = session.scalars(
                 select(PDF)
@@ -383,7 +395,7 @@ def router(db, detail, catalog):
             for row in recent:
                 snap = json.loads(row.snapshot)
                 if (
-                    snap.get("layout_version") == 3
+                    snap.get("layout_version") == LAYOUT_VERSION
                     and snap.get("model") == smart_pdf.MODEL
                     and snap.get("ai_checked")
                     and snap["version"] == info["version"]
@@ -393,7 +405,7 @@ def router(db, detail, catalog):
                         info[field] = snap[field]
                     info["result"] = dict(id=row.id, **snap["quote"])
                     return info
-        info["layout_version"] = 3
+        info["layout_version"] = LAYOUT_VERSION
         info["model"] = smart_pdf.MODEL
         smart_pdf.automatic_layout(data, info, quote["labels"], normalize)
         info["warnings"].extend(info["ai_reviews"])
