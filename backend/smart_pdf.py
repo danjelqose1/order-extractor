@@ -2,7 +2,6 @@
 
 import base64
 import json
-import os
 import re
 import threading
 import time
@@ -14,6 +13,7 @@ from PIL import Image
 
 # MuPDF must not be entered concurrently by FastAPI worker threads.
 _lock = threading.RLock()
+MODEL = "gpt-6.2-sol"
 
 
 @contextmanager
@@ -200,7 +200,41 @@ def suggest(doc, groups, normalize):
     return sizes, places
 
 
-def automatic_layout(data, info, labels):
+def glass_sections(page, groups, normalize):
+    """Match each printed glass row independently of the horizontal table lines."""
+    if page.rotation or len(groups) < 2:
+        return {}
+    words = page.get_text("words")
+    columns = [w[0] for w in words if w[4].upper() == "POSIZIONE"]
+    if len(columns) != 1:
+        return {}
+    right = columns[0]
+    heads = sorted(
+        (w for w in words if w[4].upper() == "VETRI" and w[0] < right),
+        key=lambda w: w[1],
+    )
+    sections = {}
+    for n, head in enumerate(heads):
+        row = sorted(w for w in words if w[0] < right - 2 and abs(w[3] - head[3]) < 3)
+        label = description(normalize(" ".join(w[4] for w in row)))
+        matches = [
+            i
+            for i, g in enumerate(groups)
+            if g["key"] and description(g["key"]) == label
+        ]
+        if len(matches) != 1:
+            continue
+        bottom = heads[n + 1][1] if n + 1 < len(heads) else page.rect.height - 35
+        sections[matches[0]] = (
+            round(row[0][0]),
+            round(max(w[3] for w in row)) + 4,
+            right,
+            bottom,
+        )
+    return sections
+
+
+def automatic_layout(data, info, labels, normalize):
     """Ask for visual alignment, then measure actual glyphs against the original."""
     groups = info["groups"]
     locations = info["places"]
@@ -245,12 +279,20 @@ def automatic_layout(data, info, labels):
     info["ai_placed"] = []
     with document(data) as doc:
         font = fitz.Font("heit")
+        placed = set()
         for number, page in enumerate(doc, 1):
+            sections = glass_sections(page, groups, normalize)
             indexes = [
                 i
                 for i, p in enumerate(locations)
-                if (groups[i].get("anchor") or proposals.get(i) or p or {}).get("page")
-                == number
+                if i not in placed
+                and (
+                    i in sections
+                    or (groups[i].get("anchor") or proposals.get(i) or p or {}).get(
+                        "page"
+                    )
+                    == number
+                )
             ]
             total = number == len(doc) and len(groups) > 1
             if not indexes and not total:
@@ -268,6 +310,30 @@ def automatic_layout(data, info, labels):
 
             for i in indexes:
                 label = labels[i] or "000.00 × 00000 = 0000000"
+                if i in sections:
+                    x, top, right, bottom = sections[i]
+                    # Search at full size before shrinking. Reserve each group's own column.
+                    first = groups[i].get("anchor") or proposals.get(i) or locations[i]
+                    preferred = (
+                        first["y"] if first and first["page"] == number else top + 14
+                    )
+                    ys = sorted(
+                        range(top, int(bottom)), key=lambda y: abs(y - preferred)
+                    )
+                    locations[i] = None
+                    for pt in range(18, 8, -1):
+                        if text_box(font, label, x, top, pt).x1 >= right:
+                            continue
+                        for y in ys:
+                            box = text_box(font, label, x, y, pt)
+                            if box.y1 < bottom and blank(page, image, box, used):
+                                used.append(box)
+                                locations[i] = dict(page=number, x=x, y=y, size=pt)
+                                placed.add(i)
+                                break
+                        if locations[i]:
+                            break
+                    continue
                 for option in (groups[i].get("anchor"), proposals.get(i), locations[i]):
                     if not option or option["page"] != number:
                         continue
@@ -276,6 +342,7 @@ def automatic_layout(data, info, labels):
                         if option is proposals.get(i):
                             info["ai_placed"].append(i)
                         locations[i] = location
+                        placed.add(i)
                         break
                 else:
                     locations[i] = None
@@ -370,7 +437,8 @@ Use supplied indexes and prefer 18 point italic text.
 If a clear candidate in PDF points is supplied, prefer it when visually suitable.
 Use an empty review string unless there is a specific factual discrepancy.
 Align with the left edge of the glass description, below the last row of that group,
-level with its m2 subtotal. Use clear space for one line 190 by 28 PDF points, away from table lines, logos, text and other marks.
+level with its m2 subtotal. If another description follows, use the free area
+between this description and its subtotal. Never cross into another group. Use clear space for one line 190 by 28 PDF points, away from table lines, logos, text and other marks.
 Coordinates are fractions of displayed width and height from top left. Omit uncertain matches."""
     return _read_image(png, groups, prompt)["spots"]
 
@@ -381,33 +449,32 @@ def _read_image(png, groups, prompt, timeout=12):
     result = (
         get_client()
         .with_options(timeout=timeout, max_retries=0)
-        .chat.completions.create(
-            model=os.getenv("SMART_PDF_MODEL")
-            or os.getenv("OCR_MODEL", "gpt-5.4-mini"),
-            messages=[
-                {"role": "system", "content": prompt},
+        .responses.create(
+            model=MODEL,
+            store=False,
+            reasoning={"effort": "low"},
+            instructions=prompt,
+            input=[
                 {
                     "role": "user",
                     "content": [
                         {
-                            "type": "text",
-                            "text": json.dumps(groups, ensure_ascii=False),
+                            "type": "input_text",
+                            "text": "Return JSON. Data: "
+                            + json.dumps(groups, ensure_ascii=False),
                         },
                         {
-                            "type": "image_url",
-                            "image_url": {
-                                "url": "data:image/png;base64,"
-                                + base64.b64encode(png).decode()
-                            },
+                            "type": "input_image",
+                            "image_url": "data:image/png;base64,"
+                            + base64.b64encode(png).decode(),
                         },
                     ],
-                },
+                }
             ],
-            store=False,
-            response_format={"type": "json_object"},
+            text={"format": {"type": "json_object"}},
         )
     )
-    return json.loads(result.choices[0].message.content)
+    return json.loads(result.output_text)
 
 
 def assist(data, number, groups, targets=None, hints=None):

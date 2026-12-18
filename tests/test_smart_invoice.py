@@ -500,3 +500,58 @@ def test_automatic_image_letterhead(platform, monkeypatch):
     ]:
         monkeypatch.setattr(smart_pdf, "read_letterhead", lambda data: header)
         assert not c.post(other + "/generate").json()["groups"][0]["rates"]
+
+
+def test_sol_multi_group_columns(platform, monkeypatch):
+    import smart_pdf, smart_invoice, llm
+    from unittest.mock import Mock
+
+    client = Mock()
+    monkeypatch.setattr(llm, "get_client", lambda: client)
+    create = client.with_options.return_value.responses.create
+    create.return_value.output_text = json.dumps(
+        {"spots": [dict(index=0, x=0.07, y=0.64, size=18, confidence=0.99, review="")]}
+    )
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((42, 300), "TIPO DI VETRO")
+    page.insert_text((228, 300), "POSIZIONE")
+    page.insert_text((480, 300), "PEZZI")
+    groups = []
+    for label, y, subtotal in [
+        ("4F +20+ 4LOWE", 320, 462),
+        ("4SANT +20+ 4LOWE", 480, 535),
+    ]:
+        glass = "2 VETRI " + label + " (28MM)"
+        page.insert_text((42, y), glass, fontsize=9)
+        page.draw_line((42, subtotal - 10), (550, subtotal - 10))
+        page.insert_text((440, subtotal), "m2 1 1,000", fontsize=10)
+        groups.append(
+            dict(
+                glass=glass,
+                key=smart_invoice.normalize(glass),
+                pieces=1,
+                area="1",
+                page=1,
+            )
+        )
+    data = doc.tobytes()
+    info = dict(groups=groups, places=[None, None], pages=[[595, 842]])
+    labels = ["8.88 × 1234 = 10958", "0.77 × 4321 = 3327", "Total 14285 ALL"]
+    smart_pdf.automatic_layout(data, info, labels, smart_invoice.normalize)
+    assert create.call_args.kwargs["model"] == "gpt-6.2-sol"
+    assert create.call_args.kwargs["store"] is False
+    first, second = info["places"]
+    assert 320 < first["y"] < 450 and 480 < second["y"] < 570
+    assert first["x"] == second["x"] == 42
+    assert first["size"] == second["size"] == 18
+    pdf = smart_pdf.annotate(
+        data,
+        list(
+            zip(
+                labels,
+                [smart_invoice.Place(**p) for p in [first, second, info["summary"]]],
+            )
+        ),
+    )
+    assert all(s in fitz.open(stream=pdf, filetype="pdf")[0].get_text() for s in labels)

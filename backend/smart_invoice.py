@@ -368,7 +368,8 @@ def router(db, detail):
             for row in recent:
                 snap = json.loads(row.snapshot)
                 if (
-                    snap.get("layout_version") == 2
+                    snap.get("layout_version") == 3
+                    and snap.get("model") == smart_pdf.MODEL
                     and snap.get("ai_checked")
                     and snap["version"] == info["version"]
                     and snap["groups"] == info["groups"]
@@ -377,8 +378,9 @@ def router(db, detail):
                         info[field] = snap[field]
                     info["result"] = dict(id=row.id, **snap["quote"])
                     return info
-        info["layout_version"] = 2
-        smart_pdf.automatic_layout(data, info, quote["labels"])
+        info["layout_version"] = 3
+        info["model"] = smart_pdf.MODEL
+        smart_pdf.automatic_layout(data, info, quote["labels"], normalize)
         info["warnings"].extend(info["ai_reviews"])
         missing = []
         for i, (entry, place, group) in enumerate(
