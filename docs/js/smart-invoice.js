@@ -6,14 +6,17 @@ async function openSmartInvoice(id) {
   const modal = document.createElement("div");
   modal.className = "smart-layer";
   modal.innerHTML = `<section role="dialog" aria-modal="true" aria-label="Smart Invoice PDF" class="smart-window">
-    <header><div><strong>Smart Invoice PDF</strong><div class="muted" id="si-name">Loading order…</div></div>
+    <header><div><strong>Smart Invoice PDF</strong><div class="muted" id="si-name">Matching rates and fitting calculations to the PDF…</div></div>
       <button class="btn small" id="si-close">Close</button></header>
     <div class="si-body"><div class="si-view">
       <div class="si-bar"><strong id="si-mode">Original · placement</strong>
       <button class="btn small" id="si-prev">‹ Prev</button><span id="si-count"></span><button class="btn small" id="si-next">Next ›</button>
       <button class="btn small" id="si-zoom">Zoom</button></div>
       <div class="si-scroll"><div id="si-paper"><img alt="Order PDF page" draggable="false"><div id="si-marks"></div></div></div>
-    </div><aside><div class="si-fields"><fieldset id="si-edit"></fieldset><div id="si-history"></div></div>
+    </div><aside><div class="si-fields"><div id="si-ready" hidden>
+      <h3>Ready to print</h3><div class="si-bar"><button class="btn primary" id="si-print">Print</button>
+      <button class="btn" id="si-download">Download PDF</button></div>
+      <div id="si-breakdown"></div></div><fieldset id="si-edit"></fieldset><div id="si-history"></div></div>
       <footer><div id="si-note" role="status"></div><div class="si-bar"><strong id="si-total"></strong>
       <button class="btn small" id="si-back" hidden>Edit</button><button class="btn primary" id="si-main" hidden>Preview PDF</button></div></footer>
     </aside></div></section>`;
@@ -88,6 +91,22 @@ async function openSmartInvoice(id) {
     return binary ? res.blob() : res.json();
   }
 
+  async function output(row, win) {
+    const blob = await request("/file/" + row.id, null, true);
+    const link = URL.createObjectURL(blob);
+    urls.push(link);
+    if (win) {
+      win.location.replace(link);
+      note("Print from the PDF viewer at actual size.");
+    } else {
+      const a = document.createElement("a");
+      a.href = link;
+      a.download = "priced-" + id + "-" + row.id.slice(0, 8) + ".pdf";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+  }
   async function history() {
     const rows = await request("/history");
     if (!rows.length) return;
@@ -108,20 +127,7 @@ async function openSmartInvoice(id) {
           const win = i % 2 ? window.open("", "_blank") : null;
           try {
             if (i % 2 && !win) throw new Error("Allow pop-ups to print or use Download.");
-            const blob = await request("/file/" + row.id, null, true);
-            const link = URL.createObjectURL(blob);
-            urls.push(link);
-            if (win) {
-              win.location.replace(link);
-              note("Print from the PDF viewer at actual size.");
-            } else {
-              const a = document.createElement("a");
-              a.href = link;
-              a.download = "priced-" + id + "-" + row.id.slice(0, 8) + ".pdf";
-              document.body.appendChild(a);
-              a.click();
-              a.remove();
-            }
+            await output(row, win);
           } catch (error) {
             if (win) win.close();
             fail(error);
@@ -131,7 +137,7 @@ async function openSmartInvoice(id) {
   }
   const historyReady = history().catch(fail);
   try {
-    info = await request("");
+    info = await request("/generate", {});
   } catch (error) {
     $("name").textContent = "Order " + id;
     fail(error);
@@ -139,7 +145,7 @@ async function openSmartInvoice(id) {
   }
   if (!modal.parentNode) return;
   $("name").textContent = [info.client, info.reference || "#" + id].filter(Boolean).join(" · ");
-  places = info.places.concat([null]);
+  places = info.places.concat([info.summary]);
   const count = info.groups.length;
   const missing = info.places.indexOf(null);
   active = missing < 0 ? 0 : missing;
@@ -148,7 +154,7 @@ async function openSmartInvoice(id) {
   const locationControls = (
     i
   ) => `<div class="si-bar"><button type="button" class="btn small" id="si-place${i}">Place</button>
-    <label>Size <input type="number" min="8" max="18" value="12" id="si-size${i}"></label></div>`;
+    <label>Size <input type="number" min="8" max="18" value="${places[i] ? places[i].size : 12}" id="si-size${i}"></label></div>`;
   $("edit").innerHTML =
     info.groups
       .map((g, i) => {
@@ -164,7 +170,7 @@ async function openSmartInvoice(id) {
       ${
         g.key
           ? `<label><input type="checkbox" id="si-remember${i}"> Remember this price for future orders</label>
-      <select hidden id="si-scope${i}">${info.customer ? '<option value="customer">This customer</option>' : ""}<option value="all">All customers</option></select>
+      <select hidden id="si-scope${i}">${info.customer === "keli" ? '<option value="customer">KELI only</option>' : (info.customer ? '<option value="customer">This customer</option>' : "") + '<option value="all">All customers</option>'}</select>
       <div id="si-old${i}"></div>`
           : ""
       }
@@ -234,7 +240,7 @@ async function openSmartInvoice(id) {
     $("count").textContent = page + " / " + info.pages.length;
     $("mode").textContent = token ? "PDF preview" : "Original · placement";
     $("paper").style.visibility = "hidden";
-    $("main").disabled = true;
+    enableOutput();
     try {
       const path = "/page/" + page + "?version=" + info.version + "&token=" + token;
       const blob = pages.get(path) || (await request(path, null, true));
@@ -246,7 +252,7 @@ async function openSmartInvoice(id) {
       img.onload = () => {
         if (seq !== renderId) return;
         $("paper").style.visibility = "visible";
-        $("main").disabled = busy;
+        enableOutput();
         marks();
       };
       img.onerror = () => {
@@ -402,7 +408,8 @@ async function openSmartInvoice(id) {
       info.groups.forEach((g, i) => {
         if (places[i] || !spots[i]) return;
         const s = spots[i];
-        places[i] = { page: target, x: s.x, y: s.y, size: Number(value("size" + i)) };
+        places[i] = { page: target, x: s.x, y: s.y, size: s.size };
+        $("size" + i).value = s.size;
         $("review" + i).textContent = "AI suggestion · check page " + target + ". " + s.review;
         added++;
       });
@@ -416,35 +423,68 @@ async function openSmartInvoice(id) {
   });
   function edit() {
     token = "";
-    $("edit").disabled = false;
-    $("back").hidden = true;
+    $("edit").hidden = $("edit").disabled = false;
+    $("ready").hidden = $("back").hidden = true;
     $("main").hidden = false;
-    $("main").textContent = "Preview PDF";
+    $("main").textContent = "Generate PDF";
     refresh();
     render();
   }
+  function enableOutput() {
+    const locked = busy || paper.style.visibility === "hidden";
+    $("main").disabled = $("print").disabled = $("download").disabled = locked;
+    $("back").disabled = busy;
+  }
+  function ready(result) {
+    token = result.id;
+    $("edit").hidden = $("edit").disabled = true;
+    $("ready").hidden = $("back").hidden = false;
+    $("total").textContent = "Total " + result.total + " ALL";
+    $("main").textContent = "Save PDF";
+    $("breakdown").innerHTML =
+      info.groups
+        .map((g, i) => {
+          const rate = g.rates.customer || g.rates.all;
+          const source =
+            value("rate" + i) !== rate
+              ? "Manual price"
+              : info.customer === "keli"
+                ? "KELI rate"
+                : g.rates.customer
+                  ? "Customer rate"
+                  : "Standard rate";
+          return `<div class="si-item"><strong>${esc(g.glass)}</strong>
+        <div>${g.pieces} pcs · ${source} · Page ${places[i].page}</div>
+        <div class="muted">Document / rows ${esc(g.area || "?")} · Geometry ${esc(g.geometry || "?")} m²</div>
+        <div class="si-sum">${esc(result.labels[i])} ALL</div></div>`;
+        })
+        .join("") +
+      (result.labels.length > count ? "<strong>" + esc(result.labels[count]) + "</strong>" : "");
+    note("Print or download saves this version automatically.");
+    page = places[0].page;
+    $("ready").parentElement.scrollTop = 0;
+    render();
+    enableOutput();
+  }
   button("back", edit);
-  button("main", async () => {
+  async function complete(action) {
     if (busy) return;
+    const win = action === "print" ? window.open("", "_blank") : null;
+    if (action === "print" && !win) {
+      note("Allow pop-ups or use Download.");
+      return;
+    }
     busy = true;
     clearTimeout(timer);
     revision++;
     $("edit").disabled = true;
-    $("main").disabled = $("back").disabled = true;
+    enableOutput();
     try {
       if (!token) {
         note("Checking placement…");
-        const result = await request("/preview", payload());
-        token = result.id;
-        $("total").textContent = "Total " + result.total + " ALL";
-        result.amounts.forEach((a, i) => ($("sub" + i).textContent = a + " ALL"));
-        $("back").hidden = false;
-        $("main").textContent = "Save priced PDF";
-        note("Review prices and positions before saving.");
-        page = places[0].page;
-        await render();
+        ready(await request("/preview", payload()));
       } else {
-        await request("/save/" + token, {});
+        const row = await request("/save/" + token, {});
         $("main").hidden = true;
         $("back").textContent = "New revision";
         $("back").onclick = () => {
@@ -454,19 +494,51 @@ async function openSmartInvoice(id) {
         const order = historyState.items.find((o) => String(o.id) === String(id));
         if (order) order.has_priced_pdf = true;
         renderOrdersList();
-        note("Saved. Choose Print or Download below.");
+        note("Saved to this order.");
+        if (action !== "save") await output(row, win);
         await historyReady;
         await history();
-        $("history").scrollIntoView({ block: "nearest" });
       }
     } catch (error) {
+      if (win && win.location.href === "about:blank") win.close();
       fail(error);
     } finally {
       busy = false;
       $("edit").disabled = !!token;
-      $("back").disabled = false;
-      $("main").disabled = paper.style.visibility === "hidden";
+      enableOutput();
     }
-  });
-  edit();
+  }
+  button("main", () => complete("save"));
+  button("print", () => complete("print"));
+  button("download", () => complete("download"));
+  if (info.result) ready(info.result);
+  else {
+    edit();
+    note(info.missing[0] || "Please check the highlighted figures before generating.");
+    const first = info.groups.findIndex((g) => !g.rates.customer && !g.rates.all);
+    if (first >= 0) $("rate" + first).focus();
+    else if ($("check")) $("check").focus();
+  }
 }
+
+document.getElementById("si-import").onclick = async function () {
+  const sheet = document.getElementById("si-sheet");
+  const status = document.getElementById("si-import-result");
+  this.disabled = true;
+  try {
+    const response = await fetch(API_BASE + "/api/smart-pdf/keli-prices", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sheet: sheet.value }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Could not import prices.");
+    status.textContent = result.verified + " of 27 entries verified. " + result.added + " added." +
+      (result.conflicts.length ? " Existing rates retained for " + result.conflicts.join(", ") : "");
+    sheet.value = "";
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    this.disabled = false;
+  }
+};

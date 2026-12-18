@@ -10,10 +10,11 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select, delete, update
+from sqlalchemy import select, delete, update, literal_column
 from sqlalchemy.dialects.sqlite import insert
 
 import smart_pdf
+import keli_prices
 
 D = Decimal
 TTL = 3600
@@ -25,7 +26,13 @@ def normalize(label):
     s = re.sub(r"(?<![A-Z])LOW[ -]*E\b", "LOWE", s)
     s = re.sub(r"(?<![A-Z])WARM[ -]*EDGE\b", "CALDO", s)
     s = re.sub(r"(?<=\d)\s+(?=CALDO\b|LOWE\b|F\b|MM\b)", "", s)
-    return re.sub(r"\s*([+()])\s*", r"\1", s)
+    s = re.sub(r"(?<![A-Z])SANTINAT(?:O)?\b", "SANT", s)
+    s = re.sub(r"(?<=\d)\s+(?=SANT\b)", "", s)
+    s = re.sub(r"(?<![\d.])33(?=SANT\b|LOWE\b)", "33.1", s)
+    s = re.sub(r"(?<![\d.])3\s*/\s*3(?:\.1)?(?=F\b|SANT\b|LOWE\b)", "33.1", s)
+    s = re.sub(r"\s*([+()])\s*", r"\1", s)
+    s = re.sub(r"\+(\d{2})(?:MM)?\+?CALDO\+", r"+\1CALDO+", s)
+    return s
 
 
 def display(n):
@@ -87,6 +94,7 @@ def groups_for(order, data):
                     f"Group {len(groups)+1} stated area differs from extracted rows."
                 )
         geometry = D(0)
+        rounded_rows = True
         for row in rows:
             dims = re.fullmatch(
                 r"\s*(\d{1,5})\s*[xX×*]\s*(\d{1,5})\s*(?:mm)?\s*",
@@ -96,7 +104,15 @@ def groups_for(order, data):
             if not dims:
                 geometry = None
                 break
-            geometry += D(dims[1]) * D(dims[2]) * row["quantity"] / 1000000
+            single = D(dims[1]) * D(dims[2]) / 1000000
+            line = single * row["quantity"]
+            geometry += line
+            reported = D(str(row["area"] or 0))
+            rounded_rows &= reported > 0 and reported in (
+                line.quantize(D("0.01"), ROUND_HALF_UP),
+                single.quantize(D("0.01"), ROUND_HALF_UP) * row["quantity"],
+                line.quantize(D("0.001"), ROUND_HALF_UP),
+            )
         page = (rows[0].get("row_location") or {}).get("page")
         groups.append(
             dict(
@@ -111,8 +127,11 @@ def groups_for(order, data):
             )
         )
         if not area or area <= 0:
+            groups[-1]["area"] = ""
             warnings.append(f"Group {len(groups)} needs a verified area.")
-        if geometry is None or geometry != area:
+        if geometry is None or (
+            geometry != area and not (rounded_rows and area == extracted)
+        ):
             warnings.append(
                 f"Check group {len(groups)} against the PDF. Geometry differs or is unavailable."
             )
@@ -219,6 +238,8 @@ def router(db, detail):
             raise HTTPException(422, "Invalid original PDF.")
         groups, warnings = groups_for(order, data)
         customer = " ".join((order.get("client_name") or "").casefold().split())
+        if keli_prices.is_keli(order, smart_pdf.header_text(data)):
+            customer = "keli"
         ref = ", ".join(order["order_numbers"])
         stamp = hashlib.sha256(
             data
@@ -252,27 +273,111 @@ def router(db, detail):
                 for row in session.scalars(
                     select(PDF)
                     .where(PDF.order_id == order_id, PDF.saved.is_not(None))
-                    .order_by(PDF.saved.desc())
+                    .order_by(PDF.saved.desc(), literal_column("rowid").desc())
                 )
             ]
 
-    @api.get("")
-    def prepare(order_id: int):
-        data, info = source(order_id)
+    def lookup_rate(session, glass, customer):
+        key = (glass, customer)
+        if glass == "CALDO":
+            return key, None, ""
+        rule = session.get(db.SmartPrice, key)
+        if rule or customer != "keli":
+            return key, rule, rule.rate if rule else ""
+        product = keli_prices.assembly(glass)
+        if not product:
+            return key, None, ""
+        base, warm = product
+        key = (re.sub(r"\+(\d+)\+", r"+\1CALDO+", base) if warm else base, customer)
+        rule = session.get(db.SmartPrice, key)
+        if warm and not rule:
+            standard = session.get(db.SmartPrice, (base, customer))
+            extra = session.get(db.SmartPrice, ("CALDO", customer))
+            if standard and extra:
+                return key, None, display(D(standard.rate) + D(extra.rate))
+        return key, rule, rule.rate if rule else ""
+
+    def prepare_info(data, info):
         with smart_pdf.document(data) as doc:
             info["pages"], info["places"] = smart_pdf.suggest(
                 doc, info["groups"], normalize
             )
+        customer = info["customer"]
         with db.read_session() as session:
             for g in info["groups"]:
                 g["rates"] = {}
-                if g["key"]:
-                    for scope, client in [("all", ""), ("customer", info["customer"])]:
-                        if scope == "customer" and not client:
-                            continue
-                        rule = session.get(db.SmartPrice, (g["key"], client))
-                        if rule:
-                            g["rates"][scope] = rule.rate
+                if not g["key"]:
+                    continue
+                for scope, client in [("all", ""), ("customer", customer)]:
+                    if (scope == "customer" and not client) or (
+                        scope == "all" and customer == "keli"
+                    ):
+                        continue
+                    _, _, rate = lookup_rate(session, g["key"], client)
+                    if rate:
+                        g["rates"][scope] = rate
+        return info
+
+    @api.get("")
+    def prepare(order_id: int):
+        return prepare_info(*source(order_id))
+
+    @api.post("/generate")
+    def generate(order_id: int):
+        data, info = source(order_id)
+        prepare_info(data, info)
+        entries = []
+        for group in info["groups"]:
+            rates = group["rates"]
+            entries.append(Entry(rate=rates.get("customer") or rates.get("all", "")))
+        draft = Draft(version=info["version"], entries=entries)
+        quote = calculate(info["groups"], draft)
+        # Reuse a validated visual placement only for the same order, PDF, rows and rates.
+        PDF = db.PricedPDF
+        with db.read_session() as session:
+            recent = session.scalars(
+                select(PDF)
+                .where(
+                    PDF.order_id == order_id,
+                    (PDF.saved.is_not(None)) | (PDF.created > time.time() - TTL + 60),
+                )
+                .order_by(PDF.created.desc())
+                .limit(5)
+            )
+            for row in recent:
+                snap = json.loads(row.snapshot)
+                if (
+                    snap.get("ai_placed")
+                    and snap["version"] == info["version"]
+                    and snap["groups"] == info["groups"]
+                ):
+                    for field in ("summary", "places", "ai_placed", "missing"):
+                        info[field] = snap[field]
+                    info["result"] = dict(id=row.id, **snap["quote"])
+                    return info
+        smart_pdf.automatic_layout(data, info, quote["labels"])
+        info["warnings"].extend(info["ai_reviews"])
+        missing = []
+        for i, (entry, place, group) in enumerate(
+            zip(entries, info["places"], info["groups"]), 1
+        ):
+            if not entry.rate:
+                missing.append(
+                    f"What is the ALL/m² rate for group {i} ({group['glass']})?"
+                )
+            if not group["area"]:
+                missing.append(f"What area should be billed for group {i}?")
+            if not place:
+                missing.append(f"Choose a clear position for group {i}.")
+            else:
+                entry.place = Place(**place)
+        if info["summary"]:
+            draft.summary = Place(**info["summary"])
+        elif len(entries) > 1:
+            missing.append("Choose a position for the grand total.")
+        info["missing"] = missing
+        if not missing and not info["warnings"]:
+            info["result"] = make_preview(order_id, data, info, draft)
         return info
 
     @api.post("/assist/{page}")
@@ -290,8 +395,11 @@ def router(db, detail):
 
     @api.post("/preview")
     def preview(order_id: int, draft: Draft):
-        PDF = db.PricedPDF
         data, info = source(order_id, draft.version)
+        return make_preview(order_id, data, info, draft)
+
+    def make_preview(order_id, data, info, draft):
+        PDF = db.PricedPDF
         groups = info["groups"]
         quote = calculate(groups, draft)
         if not quote["total"]:
@@ -369,16 +477,24 @@ def router(db, detail):
             snap = json.loads(row.snapshot)
             source(order_id, snap["version"])
             for g, e in zip(snap["groups"], snap["draft"]["entries"]):
+                if "ai_placed" in snap:
+                    scope = snap["customer"] if "customer" in g["rates"] else ""
+                    if lookup_rate(session, g["key"], scope)[2] != e["rate"]:
+                        raise HTTPException(
+                            409,
+                            "Rate changed. Reopen Generate Invoice PDF for the latest price.",
+                        )
                 if not e["remember"]:
                     continue
                 customer = snap["customer"] if e["remember"] == "customer" else ""
-                if not g["key"] or (e["remember"] == "customer" and not customer):
+                if g["key"] in ("", "CALDO") or (
+                    e["remember"] == "customer" and not customer
+                ):
                     raise HTTPException(
                         422, "Cannot remember an unknown combination or customer."
                     )
-                key = (g["key"], customer)
-                rule = session.get(db.SmartPrice, key)
-                if (rule.rate if rule else "") != e["previous"]:
+                key, rule, existing = lookup_rate(session, g["key"], customer)
+                if existing != e["previous"]:
                     raise HTTPException(
                         409, "Saved rate changed. Reopen to review or uncheck Remember."
                     )
@@ -408,3 +524,33 @@ def router(db, detail):
             )
 
     return api
+
+
+def import_keli(db, sheet):
+    """Insert missing rules atomically, preserving existing factory prices."""
+    rates = {}
+    for line in sheet.strip().splitlines():
+        parts = line.rsplit(None, 1)
+        if len(parts) != 2:
+            raise HTTPException(422, "Each line needs a glass description and rate.")
+        glass = normalize(parts[0])
+        if glass in rates or (glass != "CALDO" and glass not in keli_prices.THICKNESS):
+            raise HTTPException(422, f"Unknown or repeated assembly: {glass}")
+        rates[glass] = display(number(parts[1]))
+    if set(rates) != set(keli_prices.THICKNESS) | {"CALDO"}:
+        raise HTTPException(
+            422, "Supply all 26 standard rates and the CALDO supplement."
+        )
+    with db.get_session() as session:
+        model = db.SmartPrice
+        added = session.execute(
+            insert(model)
+            .values([dict(customer="keli", glass=k, rate=v) for k, v in rates.items()])
+            .on_conflict_do_nothing()
+        ).rowcount
+        conflicts = [
+            k
+            for k, v in rates.items()
+            if D(session.get(model, (k, "keli")).rate) != D(v)
+        ]
+    return dict(added=added, verified=len(rates) - len(conflicts), conflicts=conflicts)

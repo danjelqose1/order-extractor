@@ -5,6 +5,7 @@ import json
 import os
 import re
 import threading
+import time
 from contextlib import contextmanager
 
 import fitz
@@ -29,6 +30,14 @@ def document(data):
             raise HTTPException(
                 422, "Cannot process PDF. Check for damage or password protection."
             ) from exc
+
+
+def header_text(data):
+    with document(data) as doc:
+        first = doc[0]
+        return first.get_text(
+            clip=fitz.Rect(0, 0, first.cropbox.width, first.cropbox.height * 0.30)
+        )
 
 
 def raster(page, scale=2):
@@ -162,6 +171,99 @@ def suggest(doc, groups, normalize):
     return sizes, places
 
 
+def automatic_layout(data, info, labels):
+    """Ask for visual alignment, then measure actual glyphs against the original."""
+    groups = info["groups"]
+    locations = info["places"]
+    proposals = {}
+    info["ai_reviews"] = []
+    # Confine each suggestion to its matched page. Stop after one failed API call.
+    started = time.monotonic()
+    for number in range(1, len(info["pages"]) + 1):
+        targets = [
+            i
+            for i, g in enumerate(groups)
+            if i not in proposals and (locations[i] or g).get("page") in (number, None)
+        ]
+        if not targets:
+            continue
+        if time.monotonic() - started > 20:
+            break
+        spots = assist(data, number, groups, targets=targets, hints=locations)
+        if spots is None:
+            break
+        for i, s in spots.items():
+            if i not in targets:
+                continue
+            if s["review"]:
+                info["ai_reviews"].append(f'Group {i+1} · {s["review"]}')
+                continue
+            hint = locations[i]
+            if hint and (abs(hint["x"] - s["x"]) > 36 or abs(hint["y"] - s["y"]) > 50):
+                continue
+            proposals[i] = {k: s[k] for k in ("page", "x", "y", "size")}
+
+    info["summary"] = None
+    info["ai_placed"] = []
+    with document(data) as doc:
+        font = fitz.Font("heit")
+        for number, page in enumerate(doc, 1):
+            indexes = [
+                i
+                for i, p in enumerate(locations)
+                if (proposals.get(i) or p or {}).get("page") == number
+            ]
+            total = number == len(doc) and len(groups) > 1
+            if not indexes and not total:
+                continue
+            image = background(page)
+            used = protected_boxes(page)
+
+            def fit(label, x, y, size):
+                for pt in range(size, 8, -1):
+                    box = text_box(font, label, x, y, pt)
+                    if blank(page, image, box, used):
+                        used.append(box)
+                        return dict(x=x, y=y, page=number, size=pt)
+                return None
+
+            for i in indexes:
+                label = labels[i] or "000.00 × 00000 = 0000000"
+                for option in (proposals.get(i), locations[i]):
+                    if not option:
+                        continue
+                    location = fit(label, option["x"], option["y"], option["size"])
+                    if location:
+                        if option is proposals.get(i):
+                            info["ai_placed"].append(i)
+                        locations[i] = location
+                        break
+                else:
+                    locations[i] = None
+            if total:
+                label = (
+                    labels[-1] if len(labels) > len(groups) else "Total 00000000 ALL"
+                )
+                # Keep the total on the final page, near the foot of the table.
+                for y in range(
+                    int(page.rect.height * 0.87), int(page.rect.height * 0.44), -20
+                ):
+                    for x in (
+                        round(page.rect.width * 0.1),
+                        round(page.rect.width * 0.55),
+                    ):
+                        info["summary"] = fit(label, x, y, 12)
+                        if info["summary"]:
+                            break
+                    if info["summary"]:
+                        break
+
+
+def text_box(font, label, x, y, size):
+    width = font.text_length(label, fontsize=size)
+    return fitz.Rect(x - 3, y - 2, x + width + 4, y + 1.4 * size + 2)
+
+
 def annotate(data, lines):
     with document(data) as doc:
         font = fitz.Font("heit")
@@ -175,10 +277,7 @@ def annotate(data, lines):
             for i, (label, p) in enumerate(lines, 1):
                 if p.page != number:
                     continue
-                width = font.text_length(label, fontsize=p.size)
-                box = fitz.Rect(
-                    p.x - 3, p.y - 2, p.x + width + 4, p.y + 1.4 * p.size + 2
-                )
+                box = text_box(font, label, p.x, p.y, p.size)
                 if not blank(page, image, box, occupied):
                     raise HTTPException(
                         422,
@@ -209,13 +308,16 @@ def vision(png, groups):
 Identify glass groups on this displayed page by composition, laminate, coating, spacer width
 and warm edge vs ordinary spacer. Check visible pieces and stated total square metres against
 the supplied groups. Never infer missing facts or prices. Return JSON {"spots":[{"index":0,
-"x":0.1,"y":0.4,"confidence":0.95,"review":"brief mismatch or uncertainty"}]}.
-Use supplied indexes. Only suggest clear white space directly below the matching description
+"x":0.1,"y":0.4,"size":12,"confidence":0.95,"review":""}]}.
+Use supplied indexes and choose an italic font size from 9 to 15 points matching the available width.
+If a clear candidate in PDF points is supplied, prefer it when visually suitable.
+Use an empty review string unless there is a specific factual discrepancy.
+Only suggest clear white space directly below the matching description
 for one line 150 by 20 PDF points, away from table lines, logos, text and other marks.
 Coordinates are fractions of displayed width and height from top left. Omit uncertain matches."""
     result = (
         get_client()
-        .with_options(timeout=24, max_retries=0)
+        .with_options(timeout=12, max_retries=0)
         .chat.completions.create(
             model=os.getenv("SMART_PDF_MODEL")
             or os.getenv("OCR_MODEL", "gpt-5.4-mini"),
@@ -238,52 +340,76 @@ Coordinates are fractions of displayed width and height from top left. Omit unce
                     ],
                 },
             ],
+            store=False,
             response_format={"type": "json_object"},
         )
     )
     return json.loads(result.choices[0].message.content)["spots"]
 
 
-def assist(data, number, groups):
+def assist(data, number, groups, targets=None, hints=None):
     with document(data) as doc:
         if not 1 <= number <= len(doc):
             raise HTTPException(404, "Page not found")
-        png = raster(doc[number - 1], 1.5).tobytes("png")
+        page = doc[number - 1]
+        size = [page.rect.width, page.rect.height]
+        png = raster(page, 1.5).tobytes("png")
     try:
         spots = vision(
             png,
             [
-                dict(index=i, glass=g["glass"], pieces=g["pieces"], area=g["area"])
+                dict(
+                    index=i,
+                    glass=g["glass"],
+                    pieces=g["pieces"],
+                    area=g["area"],
+                    page_points=size,
+                    candidate=hints[i] if hints else None,
+                )
                 for i, g in enumerate(groups)
+                if targets is None or i in targets
             ],
         )
         out = {}
         with document(data) as doc:
             page = doc[number - 1]
-            image = background(page)
-            used = protected_boxes(page)
+            # Automatic placement below checks the actual text width and shrinks if necessary.
+            if targets is None:
+                image = background(page)
+                used = protected_boxes(page)
             for spot in spots:
                 i = spot["index"]
                 if (
                     type(i) != int
                     or not 0 <= i < len(groups)
                     or i in out
+                    or (targets is not None and i not in targets)
                     or not 0.85 <= spot["confidence"] <= 1
+                ):
+                    continue
+                pt = spot.get("size", 12)
+                if type(pt) != int or not 9 <= pt <= 15:
+                    continue
+                if any(
+                    type(spot[k]) not in (float, int) or not 0 <= spot[k] <= 1
+                    for k in ("x", "y")
                 ):
                     continue
                 x, y = round(spot["x"] * page.rect.width), round(
                     spot["y"] * page.rect.height
                 )
                 box = fitz.Rect(x - 3, y - 2, x + 150, y + 20)
-                if blank(page, image, box, used):
+                if targets is None:
+                    if not blank(page, image, box, used):
+                        continue
                     used.append(box)
-                    out[i] = dict(
-                        page=number,
-                        x=x,
-                        y=y,
-                        size=12,
-                        review=str(spot.get("review", ""))[:240],
-                    )
+                out[i] = dict(
+                    page=number,
+                    x=x,
+                    y=y,
+                    size=pt,
+                    review=str(spot.get("review", ""))[:240],
+                )
         return out
     except Exception:
-        return {}
+        return {} if targets is None else None

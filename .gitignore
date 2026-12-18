@@ -11,3 +11,6 @@ __pycache__/
 .env
 backend/.env.*
 !.env.example
+
+# Local factory database (orders and customer-specific prices)
+/backend/data/orders.db*

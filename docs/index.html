@@ -17,7 +17,7 @@
   <link rel="stylesheet" href="./css/flete-dalje.css?v=20261212-delivery2">
   <link rel="stylesheet" href="./css/platform-operator.css" media="screen">
   <link rel="stylesheet" href="./css/platform-access.css">
-  <link rel="stylesheet" href="./css/smart-invoice.css">
+  <link rel="stylesheet" href="./css/smart-invoice.css?v=auto1">
   <script src="./js/platform-access.js" defer></script>
 </head>
 <body class="platform-locked">
@@ -952,6 +952,13 @@
           <div class="muted small">Page <span id="historyPage">1</span></div>
           <button class="btn small" id="historyNext">Next</button>
         </div>
+        <details class="si-import">
+          <summary>Smart Invoice PDF · KELI price settings</summary>
+          <label for="si-sheet">Paste 26 standard rates and the CALDO supplement, one per line. Existing rates are preserved.</label>
+          <textarea id="si-sheet" rows="6" spellcheck="false" placeholder="Glass combination followed by ALL/m²"></textarea>
+          <button type="button" class="btn small" id="si-import">Import missing KELI prices</button>
+          <span id="si-import-result" role="status"></span>
+        </details>
       </div>
     </section>
 
@@ -2279,7 +2286,7 @@
 <script src="./js/platform-workflows.js?v=20261130-production-area1" defer></script>
 <script src="./js/manual-dimension-groups.js?v=20260919-manual-group1" defer></script>
 <script src="./js/app.js?v=smart-pdf1" defer></script>
-<script src="./js/smart-invoice.js" defer></script>
+<script src="./js/smart-invoice.js?v=auto1" defer></script>
 <script src="./js/ai-decisions.js" defer></script>
 <script src="./js/invoice-workspace.js?v=20261017-invoices1" defer></script>
 <script src="./js/invoice-pdf.js?v=20261017-invoices1" defer></script>

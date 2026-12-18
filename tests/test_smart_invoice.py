@@ -78,6 +78,14 @@ def platform(browser_access, monkeypatch):
     module = importlib.import_module("app")
     with TestClient(module.app) as client:
         sign_in(client)
+        from smart_invoice_qa_server import sample_rates
+
+        assert (
+            client.post(
+                "/api/smart-pdf/keli-prices", json={"sheet": sample_rates()}
+            ).json()["verified"]
+            == 27
+        )
         yield client, module.db_module
 
 
@@ -307,3 +315,149 @@ def test_manual_order_deletion_cannot_remove_pdf(platform):
     assert db.delete_order(1)
     with db.read_session() as session:
         assert session.get(db.PricedPDF, token) is None
+
+
+def test_automatic_keli_print_ready(platform, monkeypatch):
+    import smart_pdf
+    from smart_invoice_qa_server import seed_reference
+
+    c, db = platform
+    seed_reference(db)
+    url = "/orders/1/smart-pdf"
+    seen = []
+
+    def vision(png, groups):
+        seen.append(groups)
+        return [
+            dict(index=0, x=0.10, y=0.42, size=14, confidence=0.98, review="", price=1)
+        ]
+
+    monkeypatch.setattr(smart_pdf, "vision", vision)
+    auto = c.post(url + "/generate").json()
+    assert seen and seen[0][0]["candidate"]["page"] == 1
+    assert "rates" not in seen[0][0]
+    assert not auto["warnings"] and not auto["missing"]
+    assert auto["ai_placed"] == [0]
+    assert auto["places"] == [dict(page=1, x=60, y=354, size=14)]
+    assert auto["result"]["labels"] == ["7.15 × 5800 = 41470"]
+    token = auto["result"]["id"]
+    assert c.post(url + "/generate").json()["result"]["id"] == token
+    assert len(seen) == 1
+    assert c.post(url + "/save/" + token).is_success
+    pdf = fitz.open(stream=c.get(url + "/file/" + token).content, filetype="pdf")
+    spans = [
+        s
+        for block in pdf[0].get_text("dict")["blocks"]
+        for line in block.get("lines", [])
+        for s in line["spans"]
+    ]
+    assert any("41470" in s["text"] and s["size"] == 14 for s in spans)
+
+
+def test_auto_review_and_outage(platform, monkeypatch):
+    import smart_pdf
+    from smart_invoice_qa_server import seed_reference
+
+    c, db = platform
+    seed_reference(db)
+    url = "/orders/1/smart-pdf/generate"
+    monkeypatch.setattr(smart_pdf, "vision", lambda *args: 1 / 0)
+    assert c.post(url).json()["result"]["total"] == "41470"
+    monkeypatch.setattr(
+        smart_pdf,
+        "vision",
+        lambda *args: [
+            dict(
+                index=0,
+                x=0.1,
+                y=0.42,
+                size=11,
+                confidence=0.98,
+                review="Spacer unclear",
+            )
+        ],
+    )
+    result = c.post(url).json()
+    assert "result" not in result and "Spacer unclear" in result["warnings"][0]
+    other, _ = seed(db)
+    monkeypatch.setattr(smart_pdf, "vision", lambda *args: [])
+    unresolved = c.post(other + "/generate").json()
+    assert not unresolved["groups"][0]["rates"]
+    assert "ALL/m²" in unresolved["missing"][0] and "result" not in unresolved
+
+
+def test_keli_price_sheet(platform):
+    import keli_prices
+    from smart_invoice import normalize
+
+    c, db = platform
+    assert len(keli_prices.THICKNESS) == 26
+    assert keli_prices.THICKNESS["4F+20+4SANT"] == 28
+    assert keli_prices.THICKNESS["33.1SANT+14+33.1LOWE"] == 28
+    assert normalize("33santinat + 14 + 33lowe") == "33.1SANT+14+33.1LOWE"
+    assert (
+        normalize("3/3 F + 18 CALDO + 4 Low-E")
+        == normalize("3/3.1F+18CALDO+4LOWE")
+        == normalize(WARM)
+    )
+    labels = []
+    expected = []
+    for glass, mm in keli_prices.THICKNESS.items():
+        rate = 5500 if glass == "33.1F+18+4LOWE" else 1234
+        left, spacer, right = glass.split("+")
+        for warm in (False, True):
+            labels.append(
+                f"2 VETRI {left} + {spacer}{'CALDO' if warm else ''} + {right} ({mm}MM)"
+            )
+            expected.append(str(rate + 300 * warm))
+    labels += ["33.2F+18+4LOWE", "33.1F+18+4LOWE(30MM)", "33.1F+18ARGON+4LOWE"]
+    url, _ = seed(db, [labels[i : i + 4] for i in range(0, len(labels), 4)])
+    with db.get_session() as s:
+        s.get(db.Order, 1).client_name = "KELI"
+    groups = c.get(url).json()["groups"]
+    assert [g["rates"].get("customer") for g in groups] == expected + [None] * 3
+    with db.get_session() as s:
+        s.get(db.SmartPrice, ("33.1F+18+4LOWE", "keli")).rate = "5555"
+    db.init_db()
+    from smart_invoice_qa_server import sample_rates
+
+    result = c.post("/api/smart-pdf/keli-prices", json={"sheet": sample_rates()}).json()
+    assert result == {"added": 0, "verified": 26, "conflicts": ["33.1F+18+4LOWE"]}
+    groups = c.get(url).json()["groups"]
+    assert [g["rates"]["customer"] for g in groups[12:14]] == ["5555", "5855"]
+
+
+def test_auto_multiple_groups_and_summary(platform, monkeypatch):
+    import smart_pdf
+
+    c, db = platform
+    url, _ = seed(db, [[WARM], [PLAIN]])
+    with db.get_session() as s:
+        order = s.get(db.Order, 1)
+        order.source_metadata = json.dumps({"document_format": "KELI"})
+        for row in order.rows:
+            row.dimension = "7150x1000"
+    monkeypatch.setattr(smart_pdf, "vision", lambda *args: [])
+    result = c.post(url + "/generate").json()
+    assert result["result"]["total"] == "80795"
+    assert [p["page"] for p in result["places"]] == [1, 2]
+    assert result["summary"]["page"] == 2
+
+
+def test_only_missing_rate_requires_input(platform, monkeypatch):
+    import smart_pdf
+    from smart_invoice_qa_server import seed_reference
+
+    c, db = platform
+    seed_reference(db)
+    with db.get_session() as session:
+        session.delete(session.get(db.SmartPrice, ("33.1F+18+4LOWE", "keli")))
+    monkeypatch.setattr(smart_pdf, "vision", lambda *args: [])
+    url = "/orders/1/smart-pdf"
+    info = c.post(url + "/generate").json()
+    assert len(info["missing"]) == 1 and "ALL/m²" in info["missing"][0]
+    assert info["places"][0] and not info["warnings"] and "result" not in info
+    answer = draft(info)
+    answer["checked"] = False
+    result = c.post(url + "/preview", json=answer).json()
+    assert result["total"] == "41470"

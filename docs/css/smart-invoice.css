@@ -213,3 +213,23 @@
     padding: 7px 12px;
   }
 }
+#si-ready h3 {
+  margin: 0 0 12px;
+  font-size: 19px;
+}
+#si-ready .btn {
+  flex: 1;
+  min-height: 42px;
+}
+#si-breakdown {
+  margin-top: 20px;
+}
+.si-sum {
+  font-weight: 650;
+  color: var(--primary);
+  font-size: 17px;
+  margin-top: 8px;
+}
+.si-import { margin-top: 12px; font-size: 13px; }
+.si-import summary { cursor: pointer; color: var(--muted); margin-bottom: 10px; }
+.si-import textarea { display: block; width: 100%; margin: 8px 0; }

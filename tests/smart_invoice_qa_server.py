@@ -12,6 +12,14 @@ import fitz
 import uvicorn
 
 
+def sample_rates():
+    from keli_prices import THICKNESS
+
+    rates = dict.fromkeys(THICKNESS, 1234)
+    rates["33.1F+18+4LOWE"] = 5500
+    return "CALDO 300\n" + "\n".join(f"{k} {v}" for k, v in rates.items())
+
+
 def seed_reference(db):
     """Synthetic order with the visible dimensions and row areas of the first example."""
     sizes = (
@@ -24,6 +32,7 @@ def seed_reference(db):
     doc = fitz.open()
     page = doc.new_page(width=595, height=842)
     page.insert_text((52, 75), "TEST ORDER", fontsize=20)
+    page.insert_text((400, 75), "www.keliwindows.com", fontsize=10)
     page.insert_text((245, 228), "ORDINE DI VETRO", fontsize=11)
     page.insert_text((52, 255), "CLIENTE   Factory test")
     page.insert_text((52, 271), "DOCUMENTO CORRELATO R-26-1179")
@@ -84,5 +93,6 @@ if __name__ == "__main__":
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
         import app
 
+        app.smart_invoice.import_keli(app.db_module, sample_rates())
         seed_reference(app.db_module)
         uvicorn.run(app.app, host="127.0.0.1", port=5055)

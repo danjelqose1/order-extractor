@@ -1513,7 +1513,8 @@ def invoice_ai_analyze_line(payload: InvoiceAiLineAnalysisPayload) -> Dict[str, 
 
 
 @app.get("/healthz")
-def healthz():
+def healthz(response: Response):
+    response.headers["X-Order-Release"] = os.getenv("RENDER_GIT_COMMIT", "smart-pdf-auto1")
     return {"ok": True}
 
 
@@ -4836,6 +4837,11 @@ def _smart_pdf_source(order_id: int) -> Dict[str, Any]:
 
 
 app.include_router(smart_invoice.router(db_module, _smart_pdf_source))
+
+
+@app.post("/api/smart-pdf/keli-prices")
+def import_keli_prices(payload: Dict[str, str]):
+    return smart_invoice.import_keli(db_module, payload.get("sheet", "")[:10000])
 
 
 @app.delete("/orders/{order_id}")
