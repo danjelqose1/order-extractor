@@ -18,21 +18,22 @@ import keli_prices
 
 D = Decimal
 TTL = 3600
-LAYOUT_VERSION = 4
+LAYOUT_VERSION = 5
 PRIVATE = {"Cache-Control": "private, no-store"}
 
 
 def normalize(label):
     s = " ".join(label.upper().split())
+    s = re.sub(r"(?<=\d),(?=\d)", ".", s)
     s = re.sub(r"(?<![A-Z])LOW[ -]*E\b", "LOWE", s)
-    s = re.sub(r"(?<![A-Z])WARM[ -]*EDGE\b", "CALDO", s)
+    s = re.sub(r"(?<![A-Z])(?:WARM[ -]*EDGE|C\.\s*CALDO|CALD)\b", "CALDO", s)
     s = re.sub(r"(?<=\d)\s+(?=CALDO\b|LOWE\b|F\b|MM\b)", "", s)
     s = re.sub(r"(?<![A-Z])(?:SATIN(?:ATO?)?|SANTINAT(?:O)?)\b", "SANT", s)
     s = re.sub(r"(?<=\d)\s+(?=SANT\b)", "", s)
     s = re.sub(r"(?<![\d.])33(?=SANT\b|LOWE\b)", "33.1", s)
     s = re.sub(r"(?<![\d.])3\s*/\s*3(?:\.1)?(?=F\b|SANT\b|LOWE\b)", "33.1", s)
     s = re.sub(r"\s*([+()])\s*", r"\1", s)
-    s = re.sub(r"\+(\d{1,2})(?:MM)?\+?CALDO\+", r"+\1CALDO+", s)
+    s = re.sub(r"\+(\d{1,2})(?:MM)?\s*\+?CALDO\+", r"+\1CALDO+", s)
     return s
 
 
@@ -58,7 +59,18 @@ def groups_for(order, data):
         grouped.setdefault(key or ("row", i), []).append(row)
     if not grouped:
         raise HTTPException(422, "No extracted rows. Review the order first.")
-    printed, subtotals, anchors = smart_pdf.table_totals(data, grouped, normalize)
+    approved = order.get("status") in {
+        "approved",
+        "in_production",
+        "completed",
+        "archived",
+    }
+    printed, subtotals, anchors, headings = smart_pdf.table_totals(
+        data,
+        grouped,
+        normalize,
+        signature=keli_prices.spacer_signature if approved else None,
+    )
     units = order.get("declared_units")
     declared = order.get("declared_area")
     if printed:
@@ -128,6 +140,17 @@ def groups_for(order, data):
                 geometry=display(geometry),
             )
         )
+        if approved and isinstance(key, str):
+            product = keli_prices.assembly(key, approved=True)
+            heading = headings.get(key)
+            changed = heading and smart_pdf.description(
+                heading
+            ) != smart_pdf.description(key)
+            if product and (changed or not keli_prices.assembly(key)):
+                # Pricing always follows the approved build. Only layout uses the old PDF label.
+                groups[-1]["approved_build"] = product.key
+                if changed:
+                    groups[-1]["pdf_key"] = heading
         if not area or area <= 0:
             groups[-1]["area"] = ""
             warnings.append(f"Group {len(groups)} needs a verified area.")
@@ -226,7 +249,7 @@ def calculate(groups, draft):
     )
 
 
-def router(db, detail, catalog):
+def router(db, detail, load_catalog):
     api = APIRouter(prefix="/orders/{order_id}/smart-pdf")
 
     def visual_issuer(data, identify):
@@ -259,7 +282,11 @@ def router(db, detail, catalog):
         customer = " ".join((order.get("client_name") or "").casefold().split())
         if keli_prices.is_keli(order, smart_pdf.header_text(data)):
             customer = "keli"
-        elif any(keli_prices.assembly(g["key"]) for g in groups if g["key"]):
+        elif any(
+            g.get("approved_build") or keli_prices.assembly(g["key"])
+            for g in groups
+            if g["key"]
+        ):
             customer = visual_issuer(data, identify) or customer
         ref = ", ".join(order["order_numbers"])
         source_groups = [{k: v for k, v in g.items() if k != "anchor"} for g in groups]
@@ -299,14 +326,17 @@ def router(db, detail, catalog):
                 )
             ]
 
-    def lookup_rate(session, glass, customer, group=None):
+    def lookup_rate(session, group, customer, catalog):
+        glass = group["key"]
         key = (glass, customer)
         if glass == "CALDO":
             return key, None, ""
         rule = session.get(db.SmartPrice, key)
         if rule or customer != "keli":
             return key, rule, rule.rate if rule else ""
-        product = keli_prices.assembly(glass)
+        product = keli_prices.assembly(
+            glass, approved=bool(group.get("approved_build"))
+        )
         if not product:
             return key, None, ""
         key = (product.key, customer)
@@ -330,8 +360,7 @@ def router(db, detail, catalog):
         if product.warm_count:
             parts.extend([extra.rate] * product.warm_count)
         amounts = [D(str(part)) for part in parts]
-        if group is not None:
-            group["component_prices"] = [display(n) for n in amounts]
+        group["component_prices"] = [display(n) for n in amounts]
         return key, None, display(sum(amounts))
 
     def prepare_info(data, info):
@@ -340,6 +369,7 @@ def router(db, detail, catalog):
                 doc, info["groups"], normalize
             )
         customer = info["customer"]
+        catalog = load_catalog()
         with db.read_session() as session:
             for g in info["groups"]:
                 g["rates"] = {}
@@ -350,7 +380,14 @@ def router(db, detail, catalog):
                         scope == "all" and customer == "keli"
                     ):
                         continue
-                    _, _, rate = lookup_rate(session, g["key"], client, g)
+                    _, rule, rate = lookup_rate(session, g, client, catalog)
+                    if (
+                        scope == "customer"
+                        and g["key"] != "CALDO"
+                        and not rule
+                        and (customer == "keli" or not g["rates"])
+                    ):
+                        g["remember_new"] = True
                     if rate:
                         g["rates"][scope] = rate
         return info
@@ -378,7 +415,15 @@ def router(db, detail, catalog):
         entries = []
         for group in info["groups"]:
             rates = group["rates"]
-            entries.append(Entry(rate=rates.get("customer") or rates.get("all", "")))
+            rate = rates.get("customer") or rates.get("all", "")
+            remember = bool(group.get("remember_new") and rate)
+            entries.append(
+                Entry(
+                    rate=rate,
+                    remember="customer" if remember else "",
+                    previous=rate if remember else "",
+                )
+            )
         draft = Draft(version=info["version"], entries=entries)
         quote = calculate(info["groups"], draft)
         # Reuse a validated visual placement only for the same order, PDF, rows and rates.
@@ -528,10 +573,12 @@ def router(db, detail, catalog):
                 return record(row)
             snap = json.loads(row.snapshot)
             source(order_id, snap["version"])
+            catalog = load_catalog()
+            remembered = {}
             for g, e in zip(snap["groups"], snap["draft"]["entries"]):
                 if "ai_placed" in snap:
                     scope = snap["customer"] if "customer" in g["rates"] else ""
-                    if lookup_rate(session, g["key"], scope)[2] != e["rate"]:
+                    if lookup_rate(session, g, scope, catalog)[2] != e["rate"]:
                         raise HTTPException(
                             409,
                             "Rate changed. Reopen Generate Invoice PDF for the latest price.",
@@ -545,12 +592,19 @@ def router(db, detail, catalog):
                     raise HTTPException(
                         422, "Cannot remember an unknown combination or customer."
                     )
-                key, rule, existing = lookup_rate(session, g["key"], customer)
+                key, rule, existing = lookup_rate(session, g, customer, catalog)
                 if existing != e["previous"]:
                     raise HTTPException(
                         409, "Saved rate changed. Reopen to review or uncheck Remember."
                     )
                 rate = display(number(e["rate"]))
+                if key in remembered:
+                    if remembered[key] != rate:
+                        raise HTTPException(
+                            409, "Choose one rate to remember for the same combination."
+                        )
+                    continue
+                remembered[key] = rate
                 if rule:
                     rule.rate = rate
                 else:

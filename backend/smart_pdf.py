@@ -85,8 +85,14 @@ def description(label):
     ).strip()
 
 
-def table_totals(data, keys, normalize):
-    """Read complete KELI subtotal lines only when tied to an exact description."""
+def table_totals(data, keys, normalize, *, signature=None):
+    """Bind PDF rows to an exact label or a unique approved spacer revision."""
+    headings = {}
+    variants = {}
+    if signature:
+        for key in keys:
+            if isinstance(key, str) and (shape := signature(key)):
+                variants.setdefault(shape, []).append(key)
     totals = []
     subtotals = {}
     anchors = {}
@@ -152,13 +158,17 @@ def table_totals(data, keys, normalize):
                         and k
                         and description(k) == description(left)
                     ]
+                    if not matches and signature and (shape := signature(left)):
+                        matches = variants.get(shape, [])
                     current = matches[0] if len(matches) == 1 else None
                     if current:
+                        headings.setdefault(current, set()).add(left)
                         left_edge = row[0][0]
     return (
         totals[0] if len(totals) == 1 else None,
         {k: v[0] for k, v in subtotals.items() if len(v) == 1},
         {k: v[0] for k, v in anchors.items() if len(v) == 1},
+        {k: next(iter(v)) for k, v in headings.items() if len(v) == 1},
     )
 
 
@@ -168,7 +178,9 @@ def suggest(doc, groups, normalize):
     by_label = {}
     for i, group in enumerate(groups):
         if group["key"]:
-            by_label.setdefault(description(group["key"]), []).append(i)
+            by_label.setdefault(
+                description(group.get("pdf_key") or group["key"]), []
+            ).append(i)
     for number, page in enumerate(doc, 1):
         sizes.append([page.rect.width, page.rect.height])
         if all(places):
@@ -220,7 +232,7 @@ def glass_sections(page, groups, normalize):
         matches = [
             i
             for i, g in enumerate(groups)
-            if g["key"] and description(g["key"]) == label
+            if g["key"] and description(g.get("pdf_key") or g["key"]) == label
         ]
         if len(matches) != 1:
             continue
@@ -452,6 +464,9 @@ the supplied groups. Never infer missing facts or prices. Return JSON {"spots":[
 "x":0.1,"y":0.4,"size":18,"confidence":0.95,"review":""}]}.
 Use supplied indexes and prefer 18 point italic text.
 Use an empty review string unless there is a specific factual discrepancy.
+For approved_spacers=true the factory can change spacer widths after the PDF was issued.
+Ignore only differences in those widths and resulting overall thickness. Still check
+pane types and order, warm-edge designation, pieces, and area.
 Align with the left edge of the glass description, directly below its last line
 (including any wrapped thickness), with about 10 points of space. Prefer this over
 a supplied subtotal candidate. Only use the m2 subtotal if the group is too short.
@@ -507,7 +522,8 @@ def assist(data, number, groups, targets=None, hints=None):
             [
                 dict(
                     index=i,
-                    glass=g["glass"],
+                    glass=g.get("pdf_key") or g["glass"],
+                    approved_spacers=bool(g.get("approved_build")),
                     pieces=g["pieces"],
                     area=g["area"],
                     page_points=size,

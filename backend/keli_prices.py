@@ -1,5 +1,6 @@
 """KELI's finished-unit selling rates in ALL/m², separate from component costs."""
 
+import math
 import re
 from dataclasses import dataclass
 
@@ -43,54 +44,80 @@ class Assembly:
     warm_count: int
 
 
-def assembly(key):
-    """Validate the complete composition before looking up any component price."""
-    match = re.fullmatch(
-        r"(?:(2|3) VETRI )?((?:33\.1|4)(?:F|LOWE|SANT)"
-        r"(?:\+\d{1,2}(?:MM)?(?:CALDO)?\+(?:33\.1|4)(?:F|LOWE|SANT)){1,2})"
-        r"(?:\((\d{2})MM\)|\s*(\d{2})MM)?",
-        key,
-    )
-    if not match:
-        return None
-    count, core, wrapped, bare = match.groups()
-    tokens = core.replace("MM", "").split("+")
+def assembly(key, *, approved=False):
+    """Parse alternating panes and spacers. Approved edits can leave an old mm suffix."""
+    count = re.match(r"^(\d+)\s*VETR[IO]\s*", key)
+    core = key[count.end() :] if count else key
+    suffix = re.search(r"(?:\((\d{1,3})MM\)|\s*(\d{1,3})MM)$", core)
+    if suffix:
+        core = core[: suffix.start()]
+    tokens = core.split("+")
     panes = tuple(tokens[::2])
-    widths = tuple(int(t.removesuffix("CALDO")) for t in tokens[1::2])
-    if count and int(count) != len(panes):
+    if len(tokens) % 2 != 1 or (count and int(count[1]) != len(panes)):
         return None
-    for i, width in enumerate(widths):
-        tokens[2 * i + 1] = str(width) + (
-            "CALDO" if tokens[2 * i + 1].endswith("CALDO") else ""
-        )
+    if not all(
+        re.fullmatch(r"(?:\d+(?:\.\d+)?)?[A-Z][A-Z0-9]*", pane) for pane in panes
+    ):
+        return None
+    if len(panes) == 1 and not (count or panes[0][0].isdigit()):
+        return None
+    widths = []
+    for i in range(1, len(tokens), 2):
+        spacer = re.fullmatch(r"(\d{1,2})(?:MM)?(CALDO)?", tokens[i])
+        if not spacer or not int(spacer[1]):
+            return None
+        widths.append(int(spacer[1]))
+        tokens[i] = str(widths[-1]) + (spacer[2] or "")
     canonical = "+".join(tokens)
-    standard = canonical.replace("CALDO", "")
-    # KELI labels a single laminate + 4 mm as 10 mm of panes, two laminates as 14.
-    laminates = sum(pane.startswith("33.1") for pane in panes)
-    nominal = sum(widths) + 4 * len(panes) + (2 if laminates == 1 else 3 * laminates)
-    if (wrapped or bare) and int(wrapped or bare) != THICKNESS.get(standard, nominal):
-        return None
+    standard = "+".join(
+        t.removesuffix("CALDO") if i % 2 else t for i, t in enumerate(tokens)
+    )
+    if suffix and not approved:
+        # KELI counts a single 33.1 laminate as 6 mm and paired laminates as 7 mm each.
+        laminates = sum(pane.startswith("33.1") for pane in panes)
+        nominal = sum(widths)
+        for pane in panes:
+            if pane.startswith("33.1"):
+                nominal += 6 if laminates == 1 else 7
+            elif match := re.fullmatch(r"(\d{1,2})[A-Z][A-Z0-9]*", pane):
+                nominal += int(match[1])
+            else:
+                return None
+        if int(suffix[1] or suffix[2]) != THICKNESS.get(standard, nominal):
+            return None
     return Assembly(
         canonical,
         standard,
         panes,
-        widths,
-        canonical.count("CALDO"),
+        tuple(widths),
+        sum(t.endswith("CALDO") for t in tokens[1::2]),
+    )
+
+
+def spacer_signature(key):
+    """For matching PDF headings only. Keep pane order, coatings and warm-edge positions."""
+    product = assembly(key, approved=True)
+    if not product or not product.widths:
+        return None
+    return product.panes, tuple(
+        t.endswith("CALDO") for t in product.key.split("+")[1::2]
     )
 
 
 def component_prices(product, catalog):
-    """Use the agreed factory defaults without changing any other customer's prices."""
+    """Price every component, applying the KELI-specific Satinato rate."""
     parts = []
     for i, pane in enumerate(product.panes):
         name = pane.lower().replace("sant", "satinato")
-        price = 2000 if pane == "4SANT" else catalog["glassPrices"].get(name)
-        if not price:
+        if name not in catalog["glassPrices"]:
+            name = catalog.get("componentAliases", {}).get(name, name)
+        price = 2000 if name == "4satinato" else catalog["glassPrices"].get(name)
+        if not price or not math.isfinite(price) or price < 0:
             return None
         parts.append(price)
         if i < len(product.widths):
             spacer = catalog["spacerPrices"].get(product.widths[i], {}).get("normal")
-            if not spacer:
+            if not spacer or not math.isfinite(spacer) or spacer < 0:
                 return None
             parts.append(spacer)
     return parts

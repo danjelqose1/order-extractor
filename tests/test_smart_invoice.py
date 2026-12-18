@@ -643,3 +643,97 @@ def test_keli_missing_combinations(platform):
         session.add(db.SmartPrice(customer="keli", glass="4SANT+20+4LOWE", rate="1111"))
     updated = c.get(url).json()["groups"]
     assert [g["rates"]["customer"] for g in updated[:2]] == ["1111", "1411"]
+
+
+def test_approved_spacer_revision_prices_saved_build(platform, monkeypatch):
+    import smart_pdf
+    from smart_invoice_qa_server import seed_reference
+
+    c, db = platform
+    seed_reference(db)
+    url = "/orders/1/smart-pdf"
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((228, 300), "POSIZIONE")
+    page.insert_text((480, 300), "PEZZI")
+    page.insert_text((42, 320), "3 VETRI 33.1F +14+ 4F +16+ 4LOWE", fontsize=9)
+    page.insert_text((42, 332), "(44MM)", fontsize=9)
+    page.insert_text((420, 425), "m2 11 7,150")
+    page.insert_text((420, 449), "Totale 11 7,150")
+    original = doc.tobytes()
+    revised = "3 VETRI 33.1F +14+ 4F +14+ 4LOWE (44MM)"
+    with db.get_session() as s:
+        order = s.get(db.Order, 1)
+        order.extraction.raw_input = (
+            "data:application/pdf;base64," + base64.b64encode(original).decode()
+        )
+        for row in order.rows:
+            row.type = revised
+        s.add(db.SmartPrice(glass="33.1F+14+4F+16+4LOWE", customer="keli", rate="9999"))
+    monkeypatch.setattr(
+        smart_pdf,
+        "read_letterhead",
+        lambda data: {"logo": "KELI", "domain": "keliwindows.com"},
+    )
+    seen = []
+
+    def read(png, groups):
+        seen.extend(groups)
+        return []
+
+    monkeypatch.setattr(smart_pdf, "vision", read)
+    with db.get_session() as s:
+        s.get(db.Order, 1).status = "approved"
+    info = c.post(url + "/generate").json()
+    group = info["groups"][0]
+    assert group["glass"] == revised
+    assert group["approved_build"] == "33.1F+14+4F+14+4LOWE"
+    assert seen[0]["approved_spacers"] and "+16+" in seen[0]["glass"]
+    assert group["component_prices"] == ["2500", "600", "1000", "600", "2000"]
+    assert group["rates"] == {"customer": "6700"}
+    assert group["remember_new"] and not info["warnings"]
+    assert info["result"]["total"] == "47905"
+    assert 332 < info["places"][0]["y"] < 360
+    key = (group["approved_build"], "keli")
+    with db.read_session() as s:
+        assert not s.get(db.SmartPrice, key)
+    assert c.post(url + "/save/" + info["result"]["id"]).is_success
+    with db.read_session() as s:
+        assert s.get(db.SmartPrice, key).rate == "6700"
+        assert s.get(db.SmartPrice, ("33.1F+14+4F+16+4LOWE", "keli")).rate == "9999"
+        assert s.get(db.Order, 1).rows[0].type == revised
+    other, _ = seed(db, [["33,1F + 14 + 4F + 14 + 4 Low-E (42MM)"]])
+    with db.get_session() as s:
+        s.get(db.Order, 2).client_name = "KELI"
+    reused = c.get(other).json()["groups"][0]
+    assert reused["rates"] == {"customer": "6700"}
+    assert "component_prices" not in reused and not reused.get("remember_new")
+
+
+def test_extra_catalog_combinations(platform, monkeypatch, tmp_path):
+    c, db = platform
+    config = tmp_path / "components.json"
+    monkeypatch.setattr(sys.modules["app"], "PRICE_CONFIG_PATH", config)
+    config.write_text(
+        json.dumps(
+            {"glassPrices": {"6F": 1400}, "spacerPrices": {"11": {"normal": 450}}}
+        )
+    )
+    labels = [
+        "4F",
+        "6F+11+4LOWE",
+        "TR+14+TERMIK",
+        "4 VETRI 4F+10+4F+14CALDO+4SANT+16CALDO+4LOWE",
+        "6F+11+6SUN",
+    ]
+    url, _ = seed(db, [labels])
+    with db.get_session() as s:
+        s.get(db.Order, 1).client_name = "KELI"
+    groups = c.get(url).json()["groups"]
+    assert [g["rates"].get("customer") for g in groups] == [
+        "1000",
+        "3850",
+        "3600",
+        "8400",
+        None,
+    ]

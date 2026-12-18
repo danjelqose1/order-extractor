@@ -221,12 +221,16 @@ async function openSmartInvoice(id, prepared) {
     i
   ) => `<div class="si-bar"><button type="button" class="btn small" id="si-place${i}">Place</button>
     <label>Size <input type="number" min="8" max="18" value="${places[i] ? places[i].size : 12}" id="si-size${i}"></label></div>`;
+  const buildNote = (g) =>
+    g.approved_build
+      ? `<div class="muted">Priced from approved order · ${esc(g.approved_build)}${g.pdf_key ? " · Original PDF · " + esc(g.pdf_key) : ""}</div>`
+      : "";
   $("edit").innerHTML =
     info.groups
       .map((g, i) => {
         const rate = g.rates.customer || g.rates.all || "";
         return `<section class="si-item">
-      <strong>${i + 1}. ${esc(g.glass)}</strong>
+      <strong>${i + 1}. ${esc(g.glass)}</strong>${buildNote(g)}
       <div>${g.pieces} pcs · ${g.stated ? "Document" : "Extracted"} ${esc(g.area || "?")} m²</div>
       <div class="muted">Rows ${esc(g.extracted || "?")} · Geometry ${esc(g.geometry || "?")} m²</div>
       <div class="si-bar"><label>ALL / m² <input inputmode="decimal" id="si-rate${i}" value="${esc(rate)}"></label>
@@ -235,7 +239,7 @@ async function openSmartInvoice(id, prepared) {
       <div id="si-source${i}" class="muted"></div>
       ${
         g.key
-          ? `<label><input type="checkbox" id="si-remember${i}"> Remember this price for future orders</label>
+          ? `<label><input type="checkbox" id="si-remember${i}" ${g.remember_new ? "checked" : ""}> Remember this price for future orders</label>
       <select hidden id="si-scope${i}">${info.customer === "keli" ? '<option value="customer">KELI only</option>' : (info.customer ? '<option value="customer">This customer</option>' : "") + '<option value="all">All customers</option>'}</select>
       <div id="si-old${i}"></div>`
           : ""
@@ -524,14 +528,16 @@ async function openSmartInvoice(id, prepared) {
                 : g.rates.customer
                   ? "Customer rate"
                   : "Standard rate";
-          return `<div class="si-item"><strong>${esc(g.glass)}</strong>
+          return `<div class="si-item"><strong>${esc(g.glass)}</strong>${buildNote(g)}
         <div>${g.pieces} pcs · ${source} · Page ${places[i].page}</div>
         <div class="muted">Document / rows ${esc(g.area || "?")} · Geometry ${esc(g.geometry || "?")} m²</div>
         <div class="si-sum">${esc(result.labels[i])} ALL</div></div>`;
         })
         .join("") +
       (result.labels.length > count ? "<strong>" + esc(result.labels[count]) + "</strong>" : "");
-    note("Print or download saves this version automatically.");
+    note(info.groups.some((g, i) => $("remember" + i)?.checked)
+      ? "Saving, printing or downloading will remember the selected rates."
+      : "Print or download saves this version automatically.");
     page = places[0].page;
     $("ready").parentElement.scrollTop = 0;
     render();
