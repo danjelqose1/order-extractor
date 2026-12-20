@@ -27,6 +27,7 @@ from db import (
     record_workspace_action,
     update_order_status,
 )
+from igu_materials import spacer_widths_mm
 from production_area import production_area_m2, round_production_area
 from utils_text import clean_dimension, parse_declared_totals
 from validators import validate_rows
@@ -1195,22 +1196,6 @@ def get_workspace_queue() -> Dict[str, Any]:
     }
 
 
-def _workspace_spacer_width_mm(type_string: Any) -> Optional[float]:
-    raw = re.sub(r"^\s*\d+\s*vetri?\s*", "", str(type_string or ""), flags=re.IGNORECASE)
-    raw = re.sub(r"\b\d+(?:[.,]\d+)?\s*mm\b", "", raw, flags=re.IGNORECASE)
-    for token in raw.split("+"):
-        candidate = re.sub(r"\s+", "", token).replace(",", ".")
-        if not re.fullmatch(r"\d+(?:\.\d+)?", candidate):
-            continue
-        try:
-            value = float(candidate)
-        except ValueError:
-            continue
-        if 1 <= value <= 40:
-            return value
-    return None
-
-
 def build_workspace_batch_plan(
     identifiers: Sequence[Any],
     *,
@@ -1288,15 +1273,17 @@ def build_workspace_batch_plan(
             width, height = dims
             total_area += production_area_m2(width, height, quantity)
             perimeter_mm = 2.0 * (float(width) + float(height)) * quantity
-            spacer_total_mm += perimeter_mm
-            spacer_width = _workspace_spacer_width_mm(row.get("type"))
-            if spacer_width is None:
+            widths = spacer_widths_mm(row.get("type"))
+            if widths is None or None in widths:
                 missing_spacer += 1
-                continue
-            spacer_key = f"{spacer_width:g} mm"
-            spacer_by_width[spacer_key] = spacer_by_width.get(spacer_key, 0.0) + (perimeter_mm / 1000.0)
-            volume_cm3 = (perimeter_mm * spacer_width * bead_height_mm) / 1000.0
-            butyl_total_kg += (volume_cm3 * density_g_cm3) / 1000.0
+            for spacer_width in widths or []:
+                spacer_total_mm += perimeter_mm
+                if spacer_width is None:
+                    continue
+                spacer_key = f"{spacer_width:g} mm"
+                spacer_by_width[spacer_key] = spacer_by_width.get(spacer_key, 0.0) + (perimeter_mm / 1000.0)
+                volume_cm3 = (perimeter_mm * spacer_width * bead_height_mm) / 1000.0
+                butyl_total_kg += (volume_cm3 * density_g_cm3) / 1000.0
 
     if not_approved:
         for order_number in not_approved:
@@ -1344,7 +1331,10 @@ def build_workspace_batch_plan(
             "bostik_4000_boxes": int((butyl_total_kg + 6.5 - 1e-9) // 6.5) if butyl_total_kg > 0 else 0,
             "missing_dimension_items": missing_dimensions,
             "missing_spacer_items": missing_spacer,
-            "calculation_note": "Deterministic estimate using 5 mm bead height and 1.18 g/cm3 density; stock availability is not connected.",
+            "calculation_note": (
+                ("Partial estimate. Check dimensions and spacer widths. " if missing_dimensions or missing_spacer else "")
+                + "One frame per gap, 5 mm bead height and 1.18 g/cm³ density. Stock availability is not connected."
+            ),
         },
         "blockers": blockers,
         "advisories": advisories,

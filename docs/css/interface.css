@@ -488,3 +488,33 @@ code{background:var(--surface-raised);color:var(--text)}
 #manualOrdersList .manual-order-actions>.btn{width:100%;min-width:0;white-space:nowrap;padding:6px 5px}
 #manualOrdersList .manual-order-menu-toggle{grid-column:1 / -1}
 #manualOrdersList .history-status-badge{white-space:normal;line-height:1.35}
+
+/* IGU materials */
+#iguWorkspaceModule{display:grid;gap:16px;container-type:inline-size}
+#iguWorkspaceModule .card{margin:0;min-width:0}
+#iguWorkspaceModule h3{margin:0;font-size:16px}
+.igu-heading,#iguWidths:not([hidden]){display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+.igu-metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px}
+.igu-metrics>div,#iguWidths strong{background:var(--primary-soft);border-radius:9px;padding:14px}
+.igu-metrics .igu-total{font-size:clamp(22px,3cqw,32px);font-variant-numeric:tabular-nums;line-height:1.4}
+#iguWidths:not([hidden]){justify-content:flex-start;font-size:13px;margin-top:14px;color:var(--muted)}
+#iguWidths strong{padding:6px 10px;color:var(--text);background:var(--surface-raised)}
+#tabMaterials .igu-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:0}
+#tabMaterials .igu-panel{background:var(--card);gap:14px}
+#tabMaterials .igu-settings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start}
+.igu-settings h3,.igu-settings .igu-field:last-child{grid-column:1/-1}
+#tabMaterials .igu-field input[type=number]{max-width:92px}
+#tabMaterials .igu-order-item:has(:checked){background:var(--primary-soft)}
+#tabMaterials .igu-order-list{flex:1;min-height:180px;max-height:300px}
+#tabMaterials .igu-order-item{overflow-wrap:anywhere}
+#tabMaterials input{accent-color:var(--primary)}
+#tabMaterials .controls{margin-top:auto}
+#iguBreakdownWrap{margin-top:12px;overflow:auto}
+@container (max-width:850px){
+  #tabMaterials .igu-grid{grid-template-columns:1fr}
+}
+@container (max-width:480px){
+  .igu-metrics{grid-template-columns:1fr;gap:6px}
+  .igu-metrics>div{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 12px}
+  #tabMaterials .igu-settings{grid-template-columns:1fr}
+}

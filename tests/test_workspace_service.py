@@ -2122,3 +2122,29 @@ def test_recent_production_files_include_explicit_utc_timezone(tmp_path, monkeyp
     recent = service.get_recent_production_files(limit=5)
 
     assert recent["items"][0]["generated_at"].endswith("Z")
+
+
+def test_igu_mixed_triple_frames(tmp_path, monkeypatch):
+    db, service = _load_modules(tmp_path, monkeypatch)
+    from igu_materials import spacer_widths_mm
+
+    assert spacer_widths_mm("4+16+4") == [16]
+    assert spacer_widths_mm("4/14/4/14/4") == [14, 14]
+    assert spacer_widths_mm("33.1F + 12,5 mm Ar + 4 LOWE") == [12.5]
+    assert spacer_widths_mm("3 VETRI 4F + ? + 4F + 14 + 4F") == [None, 14]
+    assert spacer_widths_mm("3 VETRI 4F + 16 + 4F") is None
+    assert spacer_widths_mm("1 VETRI 6F") == []
+    row = _row(order_number="R-26-0042", dimension="500x600")
+    row["type"] = "3 VETRI 4F + 12 + 4F + 16 + 4LOWE (40MM)"
+    order_id = _insert_order(db, rows=[row])
+    materials = service.build_workspace_batch_plan([str(order_id)])["materials"]
+    assert materials["spacer_m"] == 8.8
+    assert materials["spacer_by_width_m"] == {"12 mm": 4.4, "16 mm": 4.4}
+    assert materials["butyl_kg"] == 0.727
+    client = browser_client(importlib.import_module("app").app)
+    response = client.get("/api/history/orders", params={"ids": str(order_id)})
+    assert response.status_code == 200
+    item = response.json()["orders"][0]["items"][0]
+    assert item["spacer_widths_mm"] == [12, 16]
+    assert item["perimeter_mm"] == 2200
+    assert item["quantity"] == 2

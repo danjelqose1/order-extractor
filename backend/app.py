@@ -118,6 +118,7 @@ from backend.agents.skills.extraction_diagnostics import (
 )
 from backend.agents.repair_orchestrator import repair_suspicious_row
 from extraction_normalizer import normalize_extracted_rows, normalize_order_metadata
+from igu_materials import spacer_widths_mm
 from utils_text import build_order_total_diagnostics, clean_dimension, parse_declared_totals
 from time_utils import utc_isoformat
 from prompts import PROMPTS
@@ -227,18 +228,6 @@ def _tokenize_igu_composition(type_string: str) -> List[str]:
     without_mm = re.sub(r"\b\d+\s*mm\b", "", core, flags=re.IGNORECASE)
     without_mm = re.sub(r"\bmm\b", "", without_mm, flags=re.IGNORECASE)
     return [token.strip() for token in without_mm.split("+") if token.strip()]
-
-
-def _extract_spacer_width_mm(type_string: str) -> Optional[float]:
-    for token in _tokenize_igu_composition(type_string):
-        candidate = re.sub(r"\s+", "", token).replace(",", ".")
-        try:
-            value = float(candidate)
-        except ValueError:
-            continue
-        if value == value:
-            return value
-    return None
 
 
 def _default_price_config() -> Dict[str, Any]:
@@ -4746,14 +4735,16 @@ def list_history_orders(ids: str = Query(default="", description="Comma-separate
             perimeter_mm = None
             if width_mm is not None and height_mm is not None:
                 perimeter_mm = 2 * (width_mm + height_mm)
-            spacer_width_mm = _extract_spacer_width_mm(row.get("type") or "")
+            widths = spacer_widths_mm(row.get("type") or "")
             items.append(
                 {
                     "position": row.get("position") or "",
                     "width_mm": width_mm,
                     "height_mm": height_mm,
                     "quantity": quantity,
-                    "spacer_width_mm": spacer_width_mm,
+                    "spacer_width_mm": widths[0] if widths else None,
+                    "spacer_widths_mm": widths,
+                    "composition": row.get("type") or "",
                     "perimeter_mm": perimeter_mm,
                 }
             )

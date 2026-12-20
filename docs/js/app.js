@@ -460,6 +460,7 @@ const panels = {
   manual: document.getElementById("tabManualOrders"),
   orderdetail: document.getElementById("tabOrderDetail"),
   processing: document.getElementById("tabProcessing"),
+  materials: document.getElementById("tabMaterials"),
   perfectcut: document.getElementById("tabPerfectCut"),
   spacer: document.getElementById("tabSpacer"),
   labels: document.getElementById("tabLabels"),
@@ -511,6 +512,11 @@ const PAGE_META = Object.freeze({
     eyebrow: "Factory",
     title: "Production Processing",
     subtitle: "Prepare approved orders for the production floor.",
+  },
+  materials: {
+    eyebrow: "Production",
+    title: "IGU Materials Calculator",
+    subtitle: "Calculate spacer and hot-melt butyl for each gap in double and triple glazing.",
   },
   perfectcut: {
     eyebrow: "Production",
@@ -584,12 +590,6 @@ const activityCenterClose = document.getElementById("activityCenterClose");
 const activityCenterSummary = document.getElementById("activityCenterSummary");
 const activityCenterList = document.getElementById("activityCenterList");
 const activityClearCompleted = document.getElementById("activityClearCompleted");
-
-const iguWorkspaceModule = document.getElementById("iguWorkspaceModule");
-const workspaceMaterialsSlot = document.getElementById("workspaceMaterialsSlot");
-if (iguWorkspaceModule && workspaceMaterialsSlot){
-  workspaceMaterialsSlot.appendChild(iguWorkspaceModule);
-}
 
 function getEnvironmentMeta(){
   try{
@@ -1448,7 +1448,8 @@ function activateTab(name){
 	  });
 	  const navParentByTab = {
 	    processing: "production",
-	    perfectcut: "production",
+	    materials: "production",
+        perfectcut: "production",
 	    labels: "production",
 	    awa: "production",
 	    telegram: "documents",
@@ -15626,9 +15627,7 @@ if (workspaceBatchPlanEl){
       renderIguSelectedChips();
       updateIguSelectionStatus();
       await loadIguSelectedOrders();
-      const materialsPanel = document.getElementById("workspaceMaterialsSlot")?.closest("details");
-      if (materialsPanel) materialsPanel.open = true;
-      document.getElementById("iguCalculator")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      activateTab("materials");
       return;
     }
     if (action === "confirm" && plan.can_confirm){
@@ -20769,6 +20768,12 @@ function renderIguSelectedChips(){
 }
 
 function updateIguSelectionStatus(){
+  const selection = JSON.stringify([...iguState.selected.keys()]);
+  if (selection !== iguState.selection){
+    iguState.selection = selection;
+    iguState.ordersData = [];
+    recalcIguTotals();
+  }
   const count = iguState.selected.size;
   const loadBtn = document.getElementById("iguLoadSelected");
   const clearBtn = document.getElementById("iguClearSelected");
@@ -20828,20 +20833,28 @@ async function loadIguSelectedOrders(){
   }
   iguState.loadingOrders = true;
   updateIguSelectionStatus();
+  const selection = iguState.selection;
   setIguStatus("Loading order data…");
+  let message;
   try{
     const orders = await fetchIguOrdersByIds(ids);
-    iguState.ordersData = orders;
-    iguState.calculated = null;
+    if (selection !== iguState.selection) return;
+    if (orders.length !== ids.length || orders.some(order => !order.items?.length)){
+      message = "Incomplete order data. Check your selection and retry.";
+      iguState.ordersData = [];
+    }else{
+      iguState.ordersData = orders;
+      message = `Calculated for ${orders.length} order${orders.length === 1 ? "" : "s"}.`;
+    }
     recalcIguTotals();
-    const count = orders.length;
-    setIguStatus(`Loaded ${count} order${count === 1 ? "" : "s"}.`);
   }catch(error){
-    console.warn("IGU order data load failed", error);
-    setIguStatus("Unable to load order data.");
+    iguState.ordersData = [];
+    recalcIguTotals();
+    message = "Unable to load order data. Please retry.";
   }finally{
     iguState.loadingOrders = false;
     updateIguSelectionStatus();
+    if (message && selection === iguState.selection) setIguStatus(message);
   }
 }
 
@@ -20857,6 +20870,8 @@ function computeIguTotals(orders, settings){
   let totalButylKg = 0;
   let missingPerimeter = 0;
   let missingSpacer = 0;
+  let unknownBuild = 0;
+  let frameCount = 0;
   const density = normalizeIguNumber(settings.density) ?? IGU_SETTINGS_DEFAULTS.density;
   const boxWeight = normalizeIguNumber(settings.boxWeightKg) ?? IGU_SETTINGS_DEFAULTS.boxWeightKg;
   const useOverride = settings.spacerSource === "override";
@@ -20872,23 +20887,23 @@ function computeIguTotals(orders, settings){
       if (perimeter == null && width != null && height != null){
         perimeter = 2 * (width + height);
       }
-      if (perimeter == null){
+      if (!(perimeter > 0 && qty > 0)){
+        perimeter = 0;
         missingPerimeter += 1;
       }
-      let spacerWidth = useOverride ? overrideWidth : normalizeIguNumber(item.spacer_width_mm);
-      if (spacerWidth == null){
-        missingSpacer += 1;
-      }
-      const spacerTotalMm = perimeter != null ? perimeter * qty : 0;
+      const gaps = item.spacer_widths_mm;
+      if (!Array.isArray(gaps)) unknownBuild += 1;
+      const widths = (Array.isArray(gaps) ? gaps : []).map(gap => {
+        const width = useOverride ? overrideWidth : normalizeIguNumber(gap);
+        return width > 0 ? width : null;
+      });
+      if (widths.includes(null)) missingSpacer += 1;
+      frameCount += qty * widths.length;
+      const frameLengthMm = perimeter * qty;
+      const spacerTotalMm = frameLengthMm * widths.length;
       const spacerTotalM = spacerTotalMm / 1000;
-      let butylKg = 0;
-      if (spacerWidth != null && spacerTotalMm > 0){
-        const crossSectionMm2 = spacerWidth * IGU_INNER_FILL_MM;
-        const volumeMm3 = spacerTotalMm * crossSectionMm2;
-        const volumeCm3 = volumeMm3 / 1000;
-        const massG = volumeCm3 * density;
-        butylKg = massG / 1000;
-      }
+      const combinedWidth = widths.reduce((sum, width) => sum + (width ?? 0), 0);
+      const butylKg = frameLengthMm * combinedWidth * IGU_INNER_FILL_MM * density / 1e6;
       totalSpacerMm += spacerTotalMm;
       totalButylKg += butylKg;
       rows.push({
@@ -20897,6 +20912,10 @@ function computeIguTotals(orders, settings){
         width,
         height,
         quantity: qty,
+        widths,
+        frameLengthM: frameLengthMm / 1000,
+        composition: item.composition,
+        knownBuild: Array.isArray(gaps),
         spacerM: spacerTotalM,
         butylKg,
       });
@@ -20921,8 +20940,10 @@ function computeIguTotals(orders, settings){
       butylKg,
       butylBaseKg,
       boxesNeeded,
+      frameCount,
     },
     warnings: {
+      unknownBuild,
       missingPerimeter,
       missingSpacer,
     },
@@ -20939,11 +20960,14 @@ function renderIguWarnings(warnings){
   if (!container) return;
   const list = container.querySelector("ul");
   const messages = [];
+  if (warnings.unknownBuild){
+    messages.push(`Unclear glass composition on ${warnings.unknownBuild} row(s). These rows are excluded.`);
+  }
   if (warnings.missingPerimeter){
-    messages.push(`Missing perimeter or dimensions for ${warnings.missingPerimeter} item${warnings.missingPerimeter === 1 ? "" : "s"}.`);
+    messages.push(`Missing quantity or dimensions for ${warnings.missingPerimeter} item${warnings.missingPerimeter === 1 ? "" : "s"}.`);
   }
   if (warnings.missingSpacer){
-    messages.push(`Missing spacer width for ${warnings.missingSpacer} item${warnings.missingSpacer === 1 ? "" : "s"}.`);
+    messages.push(`Butyl excludes gaps with unknown widths on ${warnings.missingSpacer} item${warnings.missingSpacer === 1 ? "" : "s"}.`);
   }
   if (!messages.length){
     container.hidden = true;
@@ -20957,6 +20981,21 @@ function renderIguWarnings(warnings){
 }
 
 function renderIguResults(){
+  const widths = new Map();
+  for (const row of iguState.calculated?.rows || []){
+    for (const width of row.widths){
+      widths.set(width, (widths.get(width) || 0) + row.frameLengthM);
+    }
+  }
+  const group = document.getElementById("iguWidths");
+  group.hidden = !widths.size;
+  const waste = iguState.settings.wasteSpacerEnabled ? iguState.settings.wasteSpacerPct : 0;
+  group.replaceChildren(`${iguState.calculated?.totals.frameCount || 0} frames · spacer by width${waste ? " including waste" : ""}`);
+  for (const [width, metres] of [...widths].sort(([a],[b]) => a - b)){
+    const tag = document.createElement("strong");
+    tag.textContent = `${width == null ? "Unknown" : width + " mm"} · ${formatIguNumber(metres * (1 + waste / 100), 2)} m`;
+    group.append(tag);
+  }
   const spacerEl = document.getElementById("iguTotalSpacer");
   const butylEl = document.getElementById("iguTotalButyl");
   const boxesEl = document.getElementById("iguTotalBoxes");
@@ -20997,6 +21036,8 @@ function renderIguBreakdown(){
       <td>${escapeHtml(String(row.position || "—"))}</td>
       <td>${escapeHtml(dimension)}</td>
       <td>${formatIguNumber(row.quantity || 0, 0)}</td>
+      <td>${escapeHtml(row.composition || "—")}</td>
+      <td>${!row.knownBuild ? "Excluded" : row.widths.map(width => width ?? "?").join(" + ") || "No gap"}</td>
       <td>${formatIguNumber(row.spacerM || 0, 2)}</td>
       <td>${formatIguNumber(row.butylKg || 0, 3)}</td>
     </tr>`;
@@ -21006,8 +21047,10 @@ function renderIguBreakdown(){
       <tr>
         <th>Order ID</th>
         <th>Position</th>
-        <th>Width x Height</th>
+        <th>Size (mm)</th>
         <th>Quantity</th>
+        <th>Glass composition</th>
+        <th>Gaps (mm)</th>
         <th>Spacer (m)</th>
         <th>Butyl (kg)</th>
       </tr>

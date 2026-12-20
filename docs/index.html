@@ -11,7 +11,7 @@
   <link rel="icon" href="data:," />
   <title>Private Platform — Order Extractor</title>
   <link rel="stylesheet" href="./css/styles.css?v=appearance1">
-  <link rel="stylesheet" href="./css/interface.css?v=appearance1" media="screen">
+  <link rel="stylesheet" href="./css/interface.css?v=igu1" media="screen">
   <link rel="stylesheet" href="./css/invoices.css?v=20261017-invoices1" media="screen">
   <link rel="stylesheet" href="./css/flete-dalje.css?v=20261212-delivery2">
   <link rel="stylesheet" href="./css/platform-operator.css" media="screen">
@@ -54,6 +54,7 @@
     <symbol id="icon-send" viewBox="0 0 24 24"><path d="M21.6 3.1 2.8 10.4c-1.3.5-1.2 1.2-.2 1.5l4.8 1.5 1.8 5.5c.2.7.1 1 .8 1 .5 0 .8-.2 1-.5l2.3-2.2 4.8 3.5c.9.5 1.5.3 1.8-.8L23 4.7c.4-1.4-.5-2.1-1.4-1.6ZM9.3 13l9.4-5.9c.5-.3.9-.1.6.2l-7.8 7.1-.3 3.2L9.3 13Z"/></symbol>
     <symbol id="icon-history" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 1-8.5 6H1l3.5-4L8 9H5.6A7 7 0 1 0 12 5V3Zm-1 4h2v5.2l3.4 2-1 1.7-4.4-2.6V7Z"/></symbol>
     <symbol id="icon-manual" viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5V3Zm2 2v14h10V8h-3V5H7Zm2 6h6v2H9v-2Zm0 4h6v2H9v-2Z"/></symbol>
+    <symbol id="icon-materials" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4 2h16v20H4zM6 4v5h12V4zm1 8v2h2v-2zm4 0v2h2v-2zm4 0v2h2v-2zm-8 5v2h2v-2zm4 0v2h2v-2zm4 0v2h2v-2z"/></symbol>
     <symbol id="icon-processing" viewBox="0 0 24 24"><path d="M5 3h5v5H5V3Zm9 0h5v5h-5V3ZM5 16h5v5H5v-5Zm11.5-5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9Zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5ZM7 9h1v4h3v2H6V9h1Zm5-2h2v3h-2V7Z"/></symbol>
     <symbol id="icon-label" viewBox="0 0 24 24"><path d="M3 4h9.2l8.5 8.5a2 2 0 0 1 0 2.8l-5.4 5.4a2 2 0 0 1-2.8 0L4 12.2A3.4 3.4 0 0 1 3 9.8V4Zm2 2v3.8c0 .4.1.7.4 1l8.5 8.5 5.4-5.4L11.4 6H5Zm3 1a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z"/></symbol>
     <symbol id="icon-analysis" viewBox="0 0 24 24"><path d="M4 19h17v2H2V3h2v16Zm3-2H5v-6h2v6Zm4 0H9V7h2v10Zm4 0h-2V9h2v8Zm4 0h-2V4h2v13Z"/></symbol>
@@ -90,6 +91,7 @@
       <button class="tab" data-tab="manual" aria-label="Manual Orders" title="Manual Orders"><span class="nav-icon" aria-hidden="true"><svg><use href="#icon-manual"></use></svg></span><span>Manual Orders</span></button>
       <div class="sidebar-section-label">Workflow</div>
       <button class="tab" data-tab="processing" aria-label="Processing" title="Processing"><span class="nav-icon" aria-hidden="true"><svg><use href="#icon-processing"></use></svg></span><span>Processing</span></button>
+      <button class="tab" data-tab="materials" aria-label="IGU Materials" title="IGU Materials"><span class="nav-icon" aria-hidden="true"><svg><use href="#icon-materials"></use></svg></span><span>IGU Materials</span></button>
       <button class="tab" data-tab="perfectcut" aria-label="Perfect Cut Bridge" title="Perfect Cut Bridge"><span class="nav-icon" aria-hidden="true"><svg><use href="#icon-send"></use></svg></span><span>Perfect Cut Bridge</span></button>
       <button class="tab" data-tab="labels" aria-label="Labels" title="Labels"><span class="nav-icon" aria-hidden="true"><svg><use href="#icon-label"></use></svg></span><span>Labels</span></button>
       <button class="tab" data-tab="telegram" data-nav-section="documents" aria-label="Documents" title="Documents"><span class="nav-icon" aria-hidden="true"><svg><use href="#icon-pdf"></use></svg></span><span>Documents</span><span id="telegramFilesBadge" class="sidebar-badge" hidden>0</span></button>
@@ -397,18 +399,39 @@
         </div>
       </div>
 
+    </section>
+
+    <section id="tabMaterials" class="tab-panel">
       <div id="iguWorkspaceModule">
-      <div class="card igu-card" id="iguCalculator">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
-          <div>
-            <h2 style="margin:0">IGU Materials Calculator</h2>
-            <p class="muted small" style="margin:4px 0 0">Select saved orders from Orders to total spacer and hot-melt butyl.</p>
+        <div class="card" id="iguCalculator">
+          <div class="igu-heading"><h3>Material totals</h3><span id="iguStatus" role="status" class="muted small"></span></div>
+          <div class="igu-results">
+            <div class="igu-metrics">
+              <div>
+                <div class="muted small">Total Spacer (m)</div>
+                <div class="igu-total" id="iguTotalSpacer">0.00</div>
+                <div class="muted small" id="iguTotalSpacerBase"></div>
+              </div>
+              <div>
+                <div class="muted small">Total Butyl (kg)</div>
+                <div class="igu-total" id="iguTotalButyl">0.000</div>
+                <div class="muted small" id="iguTotalButylBase"></div>
+              </div>
+              <div>
+                <div class="muted small">Bostik 4000 (boxes)</div>
+                <div class="igu-total" id="iguTotalBoxes">0</div>
+              </div>
+            </div>
+            <div id="iguWarnings" class="warning-list" hidden>
+              <h4>Partial estimate · check these items</h4>
+              <ul></ul>
+            </div>
           </div>
-          <div id="iguStatus" class="muted small"></div>
+          <div id="iguWidths" hidden></div>
         </div>
         <div class="igu-grid">
-          <div class="igu-panel">
-            <h3>Order selector</h3>
+          <div class="card igu-panel">
+            <h3>Saved orders</h3>
             <label class="igu-field">
               <span>Search</span>
               <input type="search" id="iguOrderSearch" placeholder="Order number or client" />
@@ -421,18 +444,18 @@
               <div class="order-chips" id="iguSelectedChips"></div>
             </div>
             <div class="controls">
-              <button class="btn small" id="iguLoadSelected">Load selected</button>
+              <button class="btn primary" id="iguLoadSelected">Calculate materials</button>
               <button class="btn small" id="iguClearSelected">Clear</button>
             </div>
           </div>
-          <div class="igu-panel">
-            <h3>Settings</h3>
+          <div class="card igu-panel igu-settings">
+            <h3>Calculation settings</h3>
             <div class="igu-field">
               <span class="appearance-label">Spacer width source</span>
               <label class="igu-inline"><input type="radio" name="iguSpacerSource" value="item" id="iguSpacerSourceItem" checked />Use per item</label>
-              <label class="igu-inline"><input type="radio" name="iguSpacerSource" value="override" id="iguSpacerSourceOverride" />Override to</label>
+              <label class="igu-inline"><input type="radio" name="iguSpacerSource" value="override" id="iguSpacerSourceOverride" />Set all gaps to</label>
               <div class="igu-inline">
-                <input type="number" id="iguSpacerOverride" min="1" step="0.1" placeholder="mm" disabled />
+                <input type="number" id="iguSpacerOverride" aria-label="Override width in mm" min="1" step="0.1" placeholder="mm" disabled />
                 <span class="muted small">mm</span>
               </div>
             </div>
@@ -446,63 +469,39 @@
             <div class="igu-field">
               <span class="appearance-label">Butyl density</span>
               <div class="igu-inline">
-                <input type="number" id="iguDensity" min="0.1" step="0.01" value="1.18" />
+                <input type="number" id="iguDensity" aria-label="Butyl density" min="0.1" step="0.01" value="1.18" />
                 <span class="muted small">g/cm³</span>
               </div>
             </div>
             <div class="igu-field">
               <span class="appearance-label">Box weight</span>
               <div class="igu-inline">
-                <input type="number" id="iguBoxWeight" min="0.1" step="0.1" value="6.5" />
+                <input type="number" id="iguBoxWeight" aria-label="Box weight" min="0.1" step="0.1" value="6.5" />
                 <span class="muted small">kg</span>
               </div>
             </div>
             <div class="igu-field">
               <span class="appearance-label">Waste factors</span>
               <div class="igu-inline">
-                <input type="checkbox" id="iguWasteSpacer" />
+                <input type="checkbox" id="iguWasteSpacer" aria-label="Include spacer waste" />
                 <span>Spacer</span>
                 <span class="muted small">+</span>
-                <input type="number" id="iguWasteSpacerPct" value="3" min="0" step="0.1" style="width:72px" />
+                <input type="number" id="iguWasteSpacerPct" aria-label="Spacer waste percent" value="3" min="0" step="0.1" style="width:72px" />
                 <span class="muted small">%</span>
               </div>
               <div class="igu-inline">
-                <input type="checkbox" id="iguWasteButyl" />
+                <input type="checkbox" id="iguWasteButyl" aria-label="Include butyl waste" />
                 <span>Butyl</span>
                 <span class="muted small">+</span>
-                <input type="number" id="iguWasteButylPct" value="5" min="0" step="0.1" style="width:72px" />
+                <input type="number" id="iguWasteButylPct" aria-label="Butyl waste percent" value="5" min="0" step="0.1" style="width:72px" />
                 <span class="muted small">%</span>
               </div>
             </div>
           </div>
-          <div class="igu-panel igu-results">
-            <h3>Results</h3>
-            <div class="summary">
-              <div>
-                <div class="muted small">Total Spacer (m)</div>
-                <div class="igu-total" id="iguTotalSpacer">0.00</div>
-                <div class="muted small" id="iguTotalSpacerBase"></div>
-              </div>
-              <div>
-                <div class="muted small">Total Butyl (kg)</div>
-                <div class="igu-total" id="iguTotalButyl">0.000</div>
-                <div class="muted small" id="iguTotalButylBase"></div>
-              </div>
-              <div>
-                <div class="muted small">Bostik 4000 Boxes (pcs)</div>
-                <div class="igu-total" id="iguTotalBoxes">0</div>
-              </div>
-            </div>
-            <div id="iguWarnings" class="warning-list" hidden>
-              <h4>Missing data</h4>
-              <ul></ul>
-            </div>
-          </div>
         </div>
-      </div>
 
       <div class="card">
-        <h3 style="margin-top:0">Breakdown</h3>
+        <h3 style="margin-top:0">Item breakdown · before waste</h3>
         <div class="table-responsive" id="iguBreakdownWrap">
           <div class="igu-breakdown-empty">Select orders to see item totals.</div>
         </div>
@@ -2286,7 +2285,7 @@
 <script src="./js/living-dashboard.js?v=20260908-compact" defer></script>
 <script src="./js/platform-workflows.js?v=20261130-production-area1" defer></script>
 <script src="./js/manual-dimension-groups.js?v=20260919-manual-group1" defer></script>
-<script src="./js/app.js?v=retire-decisions1" defer></script>
+<script src="./js/app.js?v=igu2" defer></script>
 <script src="./js/smart-invoice.js?v=approved-build1" defer></script>
 <script src="./js/invoice-workspace.js?v=20261017-invoices1" defer></script>
 <script src="./js/invoice-pdf.js?v=20261017-invoices1" defer></script>
