@@ -872,11 +872,13 @@
           <div class="history-batch-actions">
             <button type="button" class="btn small tertiary" id="historySelectVisible">Select visible</button>
             <button type="button" class="btn small tertiary" id="historyClearSelection" disabled>Clear</button>
+            <button type="button" class="btn small primary" id="historyAddToSheet" disabled>Add to Processing</button>
             <button type="button" class="btn small success" id="historyBatchApprove" disabled>Approve selected</button>
             <button type="button" class="btn small" id="historyBatchProduction" disabled>Generate production files</button>
             <button type="button" class="btn small danger" id="historyBatchArchive" disabled>Archive selected</button>
           </div>
         </div>
+        <div id="historySheetNotice" class="muted small" role="status"></div>
         <div id="historyQueueStatus" class="muted small" aria-live="polite"></div>
       </section>
 
@@ -1557,7 +1559,7 @@
               <path d="M63 60h12M69 54v12" stroke-linecap="round"/>
             </svg>
             <h3>Start a Mother Sheet</h3>
-            <p>Select approved orders in Orders and send them to Processing.</p>
+            <p>Select approved orders, then click “Add to Processing”.</p>
             <button class="btn primary" id="sheetOpenOrders">Choose orders →</button>
           </div>
           <div id="sheetContent" hidden>
@@ -1579,6 +1581,8 @@
               <span id="sheetOrderCount" class="sheet-count">0</span>
               <button class="btn small" id="sheetAddOrders">+ Add orders</button>
             </div>
+            <button type="button" class="btn primary" id="sheetAddSelected" hidden>Add selected orders</button>
+            <div id="sheetSelectionNotice" class="muted small" role="status" hidden></div>
             <div id="processingOrderList" class="processing-order-list processing-empty">No orders selected</div>
             <button id="processingClear" class="btn danger" disabled>Clear Sheet</button>
           </div>
@@ -2303,7 +2307,7 @@
 <script src="./js/living-dashboard.js?v=20260908-compact" defer></script>
 <script src="./js/platform-workflows.js?v=20261130-production-area1" defer></script>
 <script src="./js/manual-dimension-groups.js?v=20260919-manual-group1" defer></script>
-<script src="./js/app.js?v=processing3" defer></script>
+<script src="./js/app.js?v=processing-batch1" defer></script>
 <script src="./js/smart-invoice.js?v=approved-build1" defer></script>
 <script src="./js/invoice-workspace.js?v=20261017-invoices1" defer></script>
 <script src="./js/invoice-pdf.js?v=20261017-invoices1" defer></script>

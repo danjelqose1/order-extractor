@@ -275,6 +275,7 @@ const activityState = {
 };
 
 let processingBridgeBusy = 0;
+let addingSelectionToSheet = false;
 
 const processingState = {
   processedRows: [],
@@ -6586,7 +6587,10 @@ function updateProcessingRoundingControls(){
 }
 
 for (const id of ["sheetOpenOrders", "sheetAddOrders"]){
-  document.getElementById(id)?.addEventListener("click", () => activateTab("history"));
+  document.getElementById(id)?.addEventListener("click", () => {
+    setHistoryStatus("");
+    activateTab("history");
+  });
 }
 
 function updateProcessingUI(){
@@ -6865,13 +6869,16 @@ function buildGroupTable(lines, preview){
 }
 
 function addOrderToProcessing(order){
-  const entry = convertOrderToProcessingEntry(order);
-  const entryKey = String(entry.id);
-  const existingIndex = appState.processing.cart.findIndex(item => String(item.id) === entryKey);
-  if (existingIndex >= 0){
-    appState.processing.cart.splice(existingIndex, 1, entry);
-  }else{
-    appState.processing.cart.push(entry);
+  addOrdersToProcessing([order]);
+}
+
+function addOrdersToProcessing(orders){
+  const entries = orders.map(order => convertOrderToProcessingEntry(order));
+  const cart = appState.processing.cart;
+  for (const entry of entries){
+    const index = cart.findIndex(item => String(item.id) === String(entry.id));
+    if (index < 0) cart.push(entry);
+    else cart[index] = entry;
   }
   rebuildProcessingRows();
   updateProcessingUI();
@@ -16183,6 +16190,14 @@ function selectedHistoryOrders(){
 function updateHistorySelectionUI(){
   const selected = selectedHistoryOrders();
   const count = selected.length;
+  const eligible = selected.every(order => normalizeHistoryStatusValue(order.status) === "approved");
+  const addButton = document.getElementById("historyAddToSheet");
+  const sheetButton = document.getElementById("sheetAddSelected");
+  addButton.disabled = sheetButton.disabled = addingSelectionToSheet || !count || !eligible;
+  sheetButton.hidden = !count;
+  addButton.textContent = addingSelectionToSheet ? "Adding…" : count ? `Add ${count} to Processing` : "Add to Processing";
+  sheetButton.textContent = addingSelectionToSheet ? "Adding…" : `Add ${count} selected to sheet`;
+  showSheetSelectionNotice(eligible ? "" : "Select only approved orders to add them to the Mother Sheet.");
   if (historySelectionCount) historySelectionCount.textContent = `${count} selected`;
   if (historyClearSelection) historyClearSelection.disabled = count === 0;
   if (historyBatchApprove){
@@ -17155,6 +17170,54 @@ historyBatchApprove?.addEventListener("click", async ()=> {
     failBackgroundActivity(activityId, error);
   }
 });
+function showSheetSelectionNotice(message){
+  for (const id of ["historySheetNotice", "sheetSelectionNotice"]){
+    const notice = document.getElementById(id);
+    notice.hidden = !message;
+    notice.textContent = message;
+  }
+}
+
+async function addSelectionToSheet(){
+  const ids = Array.from(historyState.selectedIds);
+  if (!ids.length || addingSelectionToSheet) return;
+  addingSelectionToSheet = true;
+  processingBridgeBusy++;
+  updateHistorySelectionUI();
+  setHistoryStatus("");
+  let errorMessage = "";
+  try{
+    const orders = [];
+    for (const id of ids){
+      const order = await fetchOrder(id);
+      if (String(order?.id) !== String(id) || normalizeHistoryStatusValue(order.status) !== "approved" || !order.rows?.length){
+        errorMessage = `Check order ${order?.order_numbers?.join(", ") || id}. Each order must be approved and contain rows. Nothing was added.`;
+        return;
+      }
+      orders.push(order);
+    }
+    if (ids.length !== historyState.selectedIds.size || ids.some(id => !historyState.selectedIds.has(id))){
+      errorMessage = "Selection changed. Check your orders and try again.";
+      return;
+    }
+    addOrdersToProcessing(orders);
+    clearHistorySelection();
+    activateTab("processing");
+    showProcessingToast(`Mother Sheet updated with ${orders.length} order${orders.length === 1 ? "" : "s"}`);
+  }catch(error){
+    errorMessage = "Could not load the selected orders. Check your connection and try again.";
+  }finally{
+    processingBridgeBusy--;
+    addingSelectionToSheet = false;
+    updateHistorySelectionUI();
+    if (errorMessage) showSheetSelectionNotice(errorMessage);
+  }
+}
+
+for (const id of ["historyAddToSheet", "sheetAddSelected"]){
+  document.getElementById(id).addEventListener("click", addSelectionToSheet);
+}
+
 historyBatchProduction?.addEventListener("click", async ()=> {
   const ids = Array.from(historyState.selectedIds);
   if (!ids.length || !confirm(`Generate combined production and label files for ${ids.length} selected order${ids.length === 1 ? "" : "s"}?`)) return;
