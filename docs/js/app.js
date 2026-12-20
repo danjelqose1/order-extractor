@@ -230,7 +230,7 @@ const appState = {
       decimalSeparator: "comma",
       normalizeLPtoG: true,
       mergeAcrossOrders: false,
-      autoDanko: false,
+      autoDanko: true,
     },
     headerOverrides: {},
     rounding: {
@@ -6563,11 +6563,12 @@ function updateProcessingRoundingControls(){
   const hasRows = Array.isArray(appState.processing.rows) && appState.processing.rows.length > 0;
   if (processingRoundingBtn){
     if (!hasRows){
-      processingRoundingBtn.textContent = "Apply Danko Rounding";
+      processingRoundingBtn.textContent = auto ? "Danko Rounding On" : "Apply Danko Rounding";
     }else{
       processingRoundingBtn.textContent = active ? "Undo Danko Rounding" : "Apply Danko Rounding";
     }
-    processingRoundingBtn.disabled = auto || !hasRows;
+    processingRoundingBtn.disabled = !hasRows;
+    processingRoundingBtn.setAttribute("aria-pressed", String(active));
   }
   if (processingAutoDankoToggle){
     processingAutoDankoToggle.checked = auto;
@@ -6714,10 +6715,7 @@ function applyDankoRounding(processingSheetId){
   if (!Array.isArray(appState.processing.rows) || !appState.processing.rows.length){
     return false;
   }
-  appState.processing.options.autoDanko = false;
-  appState.processing.rounding.manualApplied = true;
-  if (processingAutoDankoToggle) processingAutoDankoToggle.checked = false;
-  setProcessingRoundingMessage("Rounded values applied using Danko Rule ✅");
+  resetSheetRounding();
   applyProcessingRoundingToRows();
   recalcProcessingPreview();
   updateProcessingUI();
@@ -6889,12 +6887,20 @@ function removeOrderFromProcessing(orderId){
   const key = String(orderId);
   if (!appState.processing.cart.some(entry => String(entry.id) === key)) return;
   appState.processing.cart = appState.processing.cart.filter(entry => String(entry.id) !== key);
+  if (!appState.processing.cart.length) resetSheetRounding();
   rebuildProcessingRows();
   updateProcessingUI();
   updateLabelsUI();
 }
 
+function resetSheetRounding(){
+  appState.processing.options.autoDanko = true;
+  appState.processing.rounding.manualApplied = false;
+  setProcessingRoundingMessage("");
+}
+
 function clearProcessing(){
+  resetSheetRounding();
   appState.processing.cart = [];
   appState.processing.rows = [];
   appState.processing.headerOverrides = {};
@@ -14800,7 +14806,7 @@ function createEmptyProcessingState(baseProcessing = appState.processing){
       decimalSeparator: "comma",
       normalizeLPtoG: true,
       mergeAcrossOrders: false,
-      autoDanko: false,
+      autoDanko: true,
     }),
     headerOverrides: {},
     rounding: {
