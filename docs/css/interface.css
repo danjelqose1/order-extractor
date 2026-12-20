@@ -518,3 +518,59 @@ code{background:var(--surface-raised);color:var(--text)}
   .igu-metrics>div{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 12px}
   #tabMaterials .igu-settings{grid-template-columns:1fr}
 }
+
+/* Processing workspace */
+#tabProcessing{container-type:inline-size}
+#tabProcessing .processing-layout{display:grid;grid-template-columns:minmax(0,1fr) 316px;gap:16px;margin:0;align-items:start}
+#tabProcessing .card{margin:0;min-width:0;order:initial}
+#tabProcessing :is(h2,h3){margin:0;letter-spacing:-.02em}
+#tabProcessing h2{font-size:19px}
+#tabProcessing h3,#tabProcessing summary{font-size:15px;font-weight:700}
+#tabProcessing summary{cursor:pointer}
+#tabProcessing .processing-main{display:flex;flex-direction:column;gap:14px;order:initial;padding:18px}
+#tabProcessing [hidden],#processingRoundingStatus:empty,#processingLabelsStatus:empty{display:none}
+.sheet-heading,.sheet-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.sheet-heading>:last-child,#processingAddLabels{margin-left:auto}
+.sheet-heading .inline-toggle{font-size:13px;cursor:pointer}
+.sheet-count{padding:3px 8px;border-radius:6px;color:var(--primary);background:var(--primary-soft);font-size:12px;font-weight:650}
+.sheet-tools{border-top:1px solid var(--border);padding-top:14px}
+#tabProcessing .sheet-tools .btn{width:auto;font-size:12px;min-height:36px;padding:8px 12px}
+#tabProcessing .sheet-ai{background:var(--primary-soft);color:var(--primary);border-color:transparent}
+#tabProcessing .sheet-output{border:0;padding:0}
+#tabProcessing .processing-meta{margin:0;overflow-wrap:anywhere}
+#tabProcessing .processing-preview,#sheetContent{max-height:65vh;overflow:auto;min-width:0}
+#tabProcessing .processing-preview{min-height:390px;background:var(--bg);color:var(--text)}
+.sheet-empty{min-height:clamp(290px,42vh,490px);display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:10px;padding:24px;background:radial-gradient(color-mix(in srgb,var(--border) 40%,transparent) .8px,transparent 1px) 0 0/18px 18px,var(--bg);border:1px solid var(--border);border-radius:10px}
+.sheet-empty svg{color:var(--primary);margin-bottom:6px}
+.sheet-empty p{max-width:310px;margin:0 0 8px;color:var(--muted);font-size:13px;line-height:1.55}
+#tabProcessing .processing-controls{gap:12px;min-width:0}
+#tabProcessing .processing-order-list{padding:0;border:none;max-height:245px;overflow-wrap:anywhere;background:transparent}
+#tabProcessing .processing-empty{font-size:13px;text-align:left;color:var(--muted)}
+#tabProcessing .processing-order-item header{flex-wrap:wrap;gap:5px}
+#tabProcessing .processing-header-editor{margin-top:12px;min-width:0}
+#tabProcessing .processing-header-editor :is(select,input){width:100%;min-width:0}
+.sheet-options h3{padding-bottom:10px}
+#tabProcessing .sheet-options label{min-height:32px;margin:0;cursor:pointer;align-items:center;flex-direction:row}
+#tabProcessing .sheet-options select{width:158px;font-size:12px;min-height:34px;padding:6px}
+.sheet-options .processing-unit-control{border-top:1px solid var(--border);padding-top:12px;margin-top:8px!important}
+.sheet-options p{font-size:12px;margin:6px 0 10px}
+#tabProcessing .sheet-options label:has(#processingDecimalSelect){border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:8px}
+.sheet-options input[type=checkbox]{appearance:none;width:32px;height:18px;flex:none;border-radius:20px;background:var(--border-dark);border:1px solid var(--border-dark);cursor:pointer;margin:0;padding:2px}
+.sheet-options input[type=checkbox]:checked{background:#3269d5;border-color:#3269d5}
+.sheet-options input[type=checkbox]::before{content:"";display:block;border-radius:50%;width:12px;height:12px;background:white;box-shadow:0 1px 3px #0003}
+.sheet-options input[type=checkbox]:checked::before{transform:translateX(14px)}
+@container (max-width:880px){
+  #tabProcessing .processing-layout{grid-template-columns:minmax(0,1fr)}
+  #tabProcessing .processing-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+  #tabProcessing .sheet-options{grid-column:2;grid-row:1/3}
+}
+@container (max-width:640px){
+  #tabProcessing .processing-controls{display:flex}
+  #tabProcessing .processing-controls>.card{width:100%;box-sizing:border-box}
+  #tabProcessing .processing-main{padding:12px}
+  #tabProcessing .sheet-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  #tabProcessing .sheet-tools .btn{margin:0;padding:6px;white-space:normal}
+  .sheet-empty{min-height:260px;padding:16px}
+}
+#tabProcessing #productionSheetOpen:enabled{background:#2d60c7;color:white;border-color:transparent}
+#tabProcessing #productionSheetOpen:enabled:hover{background:#244fa7}

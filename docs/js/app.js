@@ -6585,6 +6585,10 @@ function updateProcessingRoundingControls(){
   }
 }
 
+for (const id of ["sheetOpenOrders", "sheetAddOrders"]){
+  document.getElementById(id)?.addEventListener("click", () => activateTab("history"));
+}
+
 function updateProcessingUI(){
   const listEl = processingOrderList;
   if (processingRestartToggle){
@@ -6605,7 +6609,7 @@ function updateProcessingUI(){
   if (listEl){
     if (!appState.processing.cart.length){
       listEl.classList.add("processing-empty");
-      listEl.innerHTML = "No orders added yet.";
+      listEl.textContent = "No orders selected";
     }else{
       listEl.classList.remove("processing-empty");
       listEl.innerHTML = appState.processing.cart.map(entry => {
@@ -6632,19 +6636,24 @@ function updateProcessingUI(){
   }
 
   const preview = appState.processing.preview;
-  if (processingMetaEl){
-    const metaLine = preview.text ? formatProcessingMeta(preview.meta || {}) : "Mother Sheet – Client: — | Orders: — | Date: —";
-    const rowsCount = preview.meta && preview.meta.rows ? preview.meta.rows : appState.processing.rows.length;
-    processingMetaEl.innerHTML = `<span>${escapeHtml(metaLine)}</span><span class="muted small">Rows: ${rowsCount}</span>`;
+  const rowCount = preview.meta?.rows || appState.processing.rows.length;
+  const orderCount = appState.processing.cart.length;
+  document.getElementById("sheetCounts").textContent = `${rowCount} row${rowCount === 1 ? "" : "s"}`;
+  document.getElementById("sheetOrderCount").textContent = orderCount;
+  document.getElementById("sheetEmpty").hidden = !!rowCount;
+  document.getElementById("sheetContent").hidden = !rowCount;
+  processingClearBtn.hidden = !orderCount;
+  for (const button of [processingCopyBtn, processingExportPdfBtn, processingExportCsvBtn]){
+    button.disabled = !rowCount;
   }
-
-  if (processingPreviewEl){
-    if (!preview.text){
-      processingPreviewEl.textContent = "No orders added yet.";
-    }else{
-      processingPreviewEl.textContent = preview.text;
-    }
-  }
+  processingMetaEl.hidden = !rowCount;
+  const groupCount = preview.groups?.length || 0;
+  processingMetaEl.textContent = rowCount ? [
+    `${groupCount} group${groupCount === 1 ? "" : "s"}`,
+    `Dimensions in ${preview.meta?.dimensionUnit || "mm"}`,
+    preview.meta?.totalAreaText,
+  ].filter(Boolean).join(" · ") : "";
+  processingPreviewEl.textContent = preview.text || "";
 
   updateProcessingRoundingControls();
 

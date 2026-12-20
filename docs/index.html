@@ -11,7 +11,7 @@
   <link rel="icon" href="data:," />
   <title>Private Platform — Order Extractor</title>
   <link rel="stylesheet" href="./css/styles.css?v=appearance1">
-  <link rel="stylesheet" href="./css/interface.css?v=igu1" media="screen">
+  <link rel="stylesheet" href="./css/interface.css?v=processing3" media="screen">
   <link rel="stylesheet" href="./css/invoices.css?v=20261017-invoices1" media="screen">
   <link rel="stylesheet" href="./css/flete-dalje.css?v=20261212-delivery2">
   <link rel="stylesheet" href="./css/platform-operator.css" media="screen">
@@ -1531,31 +1531,59 @@
 
     <section id="tabProcessing" class="tab-panel">
       <div class="processing-layout">
-        <div class="card processing-sidebar">
-          <div>
-            <h2 style="margin:0 0 4px">Processing</h2>
-            <p class="muted small" style="margin:0">Send approved orders from Orders to build a combined Mother Sheet.</p>
-          </div>
-          <div id="processingOrderList" class="processing-order-list processing-empty">No orders added yet.</div>
-          <button id="processingClear" class="btn danger" disabled>Clear Sheet</button>
-        </div>
         <div class="card processing-main">
-          <div id="processingMeta" class="processing-meta">
-            <span>Mother Sheet – Client: — | Orders: — | Date: —</span>
-            <span class="muted small">Rows: 0</span>
-          </div>
-          <div class="muted small" style="margin:8px 0 6px;display:flex;align-items:center;gap:8px">
+          <div class="sheet-heading">
+            <h2>Mother Sheet</h2>
+            <span id="sheetCounts" class="sheet-count" aria-live="polite">0 rows</span>
             <label class="inline-toggle">
               <input type="checkbox" id="processingWysiwygToggle">
-              <span>Live HTML preview (WYSIWYG)</span>
+              <span>Live print preview</span>
             </label>
           </div>
-          <div id="motherSheetPreview" class="mother-sheet" hidden></div>
-          <div id="processingPreview" class="processing-preview">No orders added yet.</div>
+          <div class="sheet-tools">
+            <button type="button" class="btn primary" id="productionSheetOpen" disabled>Prepare production sheet</button>
+            <button type="button" class="btn sheet-ai" id="productionSheetAuto" disabled>✦ Prepare with AI</button>
+            <button class="btn" id="processingRoundingToggle">Apply Danko Rounding</button>
+            <button class="btn" id="processingGroup">Group Dimensions</button>
+          </div>
+          <div id="processingRoundingStatus" class="muted small" role="status"></div>
+          <div id="processingMeta" class="processing-meta" hidden></div>
+          <div class="sheet-empty" id="sheetEmpty">
+            <svg viewBox="0 0 88 80" width="88" height="80" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <rect x="15" y="13" width="48" height="60" rx="5" transform="rotate(-10 39 43)" fill="var(--primary-soft)" opacity=".6"/>
+              <rect x="26" y="6" width="48" height="62" rx="5" fill="var(--card)"/>
+              <path d="M34 17h18M34 23h30M34 31h32v27H34zM34 40h32M34 49h32M46 31v27" stroke-linecap="round"/>
+              <circle cx="69" cy="60" r="12" fill="var(--primary-soft)"/>
+              <path d="M63 60h12M69 54v12" stroke-linecap="round"/>
+            </svg>
+            <h3>Start a Mother Sheet</h3>
+            <p>Select approved orders in Orders and send them to Processing.</p>
+            <button class="btn primary" id="sheetOpenOrders">Choose orders →</button>
+          </div>
+          <div id="sheetContent" hidden>
+            <div id="motherSheetPreview" class="mother-sheet" hidden></div>
+            <div id="processingPreview" class="processing-preview"></div>
+          </div>
+          <div class="sheet-tools sheet-output">
+            <button class="btn" id="processingCopy">Copy Text</button>
+            <button class="btn" id="processingExportPdf">Export PDF</button>
+            <button class="btn" id="processingExportCsv">Export CSV</button>
+            <button type="button" class="btn" id="processingAddLabels" disabled>Generate labels</button>
+          </div>
+          <div id="processingLabelsStatus" class="muted small" role="status" aria-live="polite"></div>
         </div>
         <div class="processing-controls">
-          <div class="card">
-            <h3 style="margin:0 0 8px">Options</h3>
+          <div class="card processing-sidebar">
+            <div class="sheet-heading">
+              <h3>Orders</h3>
+              <span id="sheetOrderCount" class="sheet-count">0</span>
+              <button class="btn small" id="sheetAddOrders">+ Add orders</button>
+            </div>
+            <div id="processingOrderList" class="processing-order-list processing-empty">No orders selected</div>
+            <button id="processingClear" class="btn danger" disabled>Clear Sheet</button>
+          </div>
+          <div class="card sheet-options">
+            <h3>Sheet settings</h3>
             <label class="toggle-row">
               <span>Restart numbering per group</span>
               <input type="checkbox" id="processingRestartToggle">
@@ -1571,7 +1599,7 @@
                 <option value="cm">Centimetres (cm)</option>
               </select>
             </label>
-            <p class="muted small">Display only: 1250 mm → 125,0 cm. Calculations, labels and CSV exports stay in mm.</p>
+            <p class="muted small">Calculations, labels and CSV exports stay in mm.</p>
             <label class="toggle-row">
               <span>Decimal separator</span>
               <select id="processingDecimalSelect">
@@ -1588,28 +1616,18 @@
               <input type="checkbox" id="processingAutoDankoToggle">
             </label>
           </div>
-          <div class="card processing-header-editor">
-            <h3 style="margin:0">Header Editor</h3>
-            <select id="processingHeaderSelect"></select>
-            <input type="text" id="processingHeaderInput" placeholder="Display header text…" />
+          <details class="card">
+            <summary>Edit group headers</summary>
+            <div class="processing-header-editor">
+            <select id="processingHeaderSelect" aria-label="Glass group"></select>
+            <input type="text" id="processingHeaderInput" aria-label="Display header" placeholder="Display header text…" />
             <div class="processing-header-actions" style="display:flex;gap:8px">
               <button class="btn small" id="processingHeaderApply">Apply</button>
               <button class="btn small muted" id="processingHeaderReset">Reset</button>
             </div>
             <p class="processing-warning" id="processingHeaderHint" hidden></p>
-          </div>
-      <div class="card processing-actions">
-        <button type="button" class="btn primary" id="productionSheetAuto" disabled>Let AI do it for you</button>
-        <button type="button" class="btn" id="productionSheetOpen" disabled>Prepare production sheet</button>
-        <button class="btn" id="processingRoundingToggle">Apply Danko Rounding</button>
-        <button class="btn" id="processingGroup">Group Dimensions</button>
-        <button class="btn" id="processingCopy">Copy Text</button>
-        <button class="btn" id="processingExportPdf">Export PDF</button>
-        <button class="btn" id="processingExportCsv">Export CSV</button>
-        <button type="button" class="btn" id="processingAddLabels" disabled>Generate labels</button>
-        <div id="processingLabelsStatus" class="muted small" role="status" aria-live="polite"></div>
-        <div id="processingRoundingStatus" class="muted small"></div>
-      </div>
+            </div>
+          </details>
         </div>
       </div>
     </section>
@@ -2285,7 +2303,7 @@
 <script src="./js/living-dashboard.js?v=20260908-compact" defer></script>
 <script src="./js/platform-workflows.js?v=20261130-production-area1" defer></script>
 <script src="./js/manual-dimension-groups.js?v=20260919-manual-group1" defer></script>
-<script src="./js/app.js?v=igu2" defer></script>
+<script src="./js/app.js?v=processing3" defer></script>
 <script src="./js/smart-invoice.js?v=approved-build1" defer></script>
 <script src="./js/invoice-workspace.js?v=20261017-invoices1" defer></script>
 <script src="./js/invoice-pdf.js?v=20261017-invoices1" defer></script>
