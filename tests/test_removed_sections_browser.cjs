@@ -8,7 +8,7 @@ const http = require('node:http');
 const root = path.resolve(__dirname, '../docs');
 const output = process.env.REMOVED_SECTIONS_QA_OUTPUT || '/tmp/removed-sections-browser-qa';
 fs.mkdirSync(output, {recursive: true});
-const retired = ['workspace', 'beta', 'factoryagent'];
+const retired = ['workspace', 'beta', 'factoryagent', 'aidecisions'];
 const panels = {
   extract: 'tabExtract', history: 'tabHistory', manual: 'tabManualOrders',
   processing: 'tabProcessing', perfectcut: 'tabPerfectCut', labels: 'tabLabels',
@@ -30,11 +30,11 @@ async function run(engine, name, base) {
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => {
       const request = route.request(), url = new URL(request.url());
-      if (/^\/api\/(factory-agent|beta)(\/|$)/.test(url.pathname)) retiredCalls.push(url.pathname);
+      if (/^\/api\/(factory-agent|beta|ai-decisions)(\/|$)/.test(url.pathname)) retiredCalls.push(url.pathname);
       if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) writes.push(url.pathname);
       if (url.origin !== base) return route.fulfill({status: 200, body: ''});
       if (request.headers().accept?.includes('text/event-stream')) return route.fulfill({status: 204, body: ''});
-      if (url.pathname === '/api/features') return route.fulfill({json: {living_dashboard: false, factory_agent: true}});
+      if (url.pathname === '/api/features') return route.fulfill({json: {living_dashboard: false, factory_agent: true, ai_decisions: true}});
       if (/^\/(api|orders|manual-orders|events|analysis|telegram-files|healthz)(\/|$)/.test(url.pathname)) {
         return route.fulfill({json: {items: [], groups: {}, counts: {}, orders: [], jobs: [], files: [], rows: []}});
       }
@@ -43,10 +43,11 @@ async function run(engine, name, base) {
     await mockPlatformSession(page, base);
     await page.goto(base, {waitUntil: 'networkidle'});
     for (const tab of retired) assert.equal(await page.locator(`[data-tab="${tab}"]`).count(), 0, `${tab} navigation removed`);
-    for (const id of ['tabWorkspace', 'tabBeta', 'tabFactoryAgent', 'betaTeachingBar', 'betaDecisionReasonModal']) {
+    for (const id of ['tabWorkspace', 'tabBeta', 'tabFactoryAgent', 'tabAiDecisions', 'betaTeachingBar', 'betaDecisionReasonModal']) {
       assert.equal(await page.locator(`#${id}`).count(), 0, `${id} removed`);
     }
     assert.equal(await page.locator('script[src*="factory-agent"]').count(), 0);
+    assert.equal(await page.locator('script[src*="ai-decisions"], link[href*="ai-decisions"]').count(), 0);
     // A stale enabled backend flag cannot reintroduce a removed section.
     assert.equal(await page.evaluate(() => typeof window.FactoryAgentUI), 'undefined');
 
@@ -80,7 +81,7 @@ async function run(engine, name, base) {
     assert.deepEqual(errors, []);
     await page.screenshot({path: path.join(output, `${name}-mobile.png`), fullPage: true});
     await context.close();
-    console.log(`${name}: retained navigation, mobile menu, retired-route fallback and no retired agent requests passed`);
+    console.log(`${name}: retained navigation, mobile menu, retired-route fallback and no retired API requests passed`);
   } finally { await browser.close(); }
 }
 (async () => {

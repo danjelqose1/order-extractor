@@ -290,6 +290,19 @@ def _bundle(rows: List[Dict[str, Any]], warnings: Optional[List[str]] = None) ->
     }
 
 
+def test_ai_decisions_routes_are_retired_even_with_legacy_flag(monkeypatch):
+    monkeypatch.setenv("AI_DECISIONS_ENABLED", "true")
+    app_module, _ = _load_app(monkeypatch)
+    client = browser_client(app_module.app)
+
+    features = client.get("/api/features")
+    assert features.status_code == 200
+    assert "ai_decisions" not in features.json()
+    assert client.get("/api/ai-decisions").status_code == 404
+    assert client.post("/api/ai-decisions/orders/1/evaluate").status_code == 404
+    assert client.post("/api/ai-decisions/1/override", json={"action": "review"}).status_code == 404
+
+
 def test_text_pdf_extracts_rows(monkeypatch):
     app_module, calls = _load_app(monkeypatch, legacy_enabled="false")
 

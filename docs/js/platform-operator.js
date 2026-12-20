@@ -17,7 +17,7 @@
   const history = [];
   const blocked = /perfect.?cut|\bbridge\b|password|passcode|access.?key|api.?key|auth.?token|credential|secret|endpoint|backend.?url/iu;
   const navigation = new Set(['extract', 'history', 'manual', 'processing', 'labels', 'telegram', 'pdfeditor',
-    'scanstudio', 'fletedalje', 'invoices', 'analysis', 'settings', 'aidecisions']);
+    'scanstudio', 'fletedalje', 'invoices', 'analysis', 'settings']);
   const controlSelector = 'button, input, textarea, select, a[href], summary, [role="button"], [role="tab"]';
   let accessKey = '';
   let reviewAction = null;

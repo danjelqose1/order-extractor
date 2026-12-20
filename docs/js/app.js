@@ -451,7 +451,6 @@ const scanStudioState = {
 
 const tabs = document.querySelectorAll(".tab-bar .tab");
 const panels = {
-  aidecisions: document.getElementById("tabAiDecisions"),
   extract: document.getElementById("tabExtract"),
   awa: document.getElementById("tabAwa"),
   telegram: document.getElementById("tabTelegram"),
@@ -471,7 +470,6 @@ const panels = {
 };
 
 const PAGE_META = Object.freeze({
-  aidecisions: { eyebrow: "Quality", title: "AI Decisions", subtitle: "Review evidence and recommendations before acting." },
   fletedalje: { eyebrow: "Dokumente", title: "Fletë-Dalje", subtitle: "Përgatitni dhe ruani fletët e daljes së mallit." },
   invoices: { eyebrow: "Finance", title: "Invoices", subtitle: "Professional invoices, from first draft to final PDF." },
   extract: {
@@ -852,7 +850,7 @@ function overviewOrderRowHtml(order, options = {}){
     <span class="overview-order-main">
       <span class="overview-order-number mono">${escapeHtml(orderNumber)}</span>
       <span class="overview-order-client">${escapeHtml(client)}</span>
-      <span class="overview-order-meta">${escapeHtml(meta || options.emptyMeta || "Order ready")} ${window.AIDecisions?.indicator(id) || ""}</span>
+      <span class="overview-order-meta">${escapeHtml(meta || options.emptyMeta || "Order ready")}</span>
     </span>
     <span class="overview-order-status">${historyStatusBadgeHtml(order?.status)}</span>
     <span class="overview-order-arrow" aria-hidden="true">→</span>
@@ -1432,7 +1430,6 @@ function activateTab(name){
   if (name === "fletedalje") window.FleteDalje?.load();
       // Old saved routes and links to retired sections return to Overview.
       if (!Object.prototype.hasOwnProperty.call(panels, name) || !panels[name]) name = "extract";
-	  if (name === "aidecisions") window.AIDecisions?.refresh();
       if (name !== "extract") stopOverviewPolling();
 	  if (name === "extract"){
 	    setNewOrderWorkspaceOpen(false, { load: false });
@@ -11929,7 +11926,6 @@ function renderTelegramFiles(){
           ${telegramHandlingProgressBadges(file)}
           ${telegramStatusBadge(file.extraction_status)}
           ${telegramDuplicateBadge(file)}
-          ${window.AIDecisions?.indicator(file.linked_order_id) || ""}
           <span>${escapeHtml(linkedLabel)}</span>
         </div>
         ${duplicateWarning}
