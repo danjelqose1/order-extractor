@@ -58,7 +58,8 @@ const pdfOrder = { id: 12, order_number: 'P-012', order_numbers: ['P-012'], clie
     await mockPlatformSession(page, base);
     const enter = async () => {
       await page.goto(base, { waitUntil: 'networkidle' });
-      await page.locator('[data-tab="invoices"]').click();
+      assert.equal(await page.locator('#primaryNav [data-tab="invoices"]').count(), 0);
+      await page.evaluate(() => activateTab('invoices'));
       await page.waitForFunction(() => window.InvoiceWorkspace && invoiceRuntime.jobsLoaded);
     };
     await enter();

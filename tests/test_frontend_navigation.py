@@ -56,11 +56,11 @@ def test_processing_and_production_documents_remain_available():
         assert f'./js/{script}' in html
 
 
-def test_invoice_workspace_is_navigable_and_manual_order_entry_is_preserved():
+def test_invoice_sidebar_entry_is_removed_and_manual_order_entry_is_preserved():
     html = INDEX_HTML.read_text(encoding="utf-8")
     js = (APP_JS.with_name("platform-workflows.js").read_text(encoding="utf-8") + "\n" + APP_JS.read_text(encoding="utf-8"))
 
-    assert 'data-tab="invoices"' in html
+    assert 'data-tab="invoices"' not in html
     assert 'id="tabInvoices"' in html
     for element_id in (
         "manualInvoiceModal",
