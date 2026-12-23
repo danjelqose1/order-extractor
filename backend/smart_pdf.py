@@ -3,7 +3,6 @@
 import base64
 import json
 import re
-import threading
 import time
 from contextlib import contextmanager
 
@@ -11,14 +10,14 @@ import fitz
 from fastapi import HTTPException
 from PIL import Image
 
-# MuPDF must not be entered concurrently by FastAPI worker threads.
-_lock = threading.RLock()
+from pdf_runtime import pdf_operation
+
 MODEL = "gpt-6.2-sol"
 
 
 @contextmanager
 def document(data):
-    with _lock:
+    with pdf_operation():
         try:
             with fitz.open(stream=data, filetype="pdf") as doc:
                 if doc.needs_pass or not doc.page_count:
@@ -49,8 +48,17 @@ def raster(page, scale=2):
 
 
 def background(page):
-    pix = raster(page, 3)
-    return Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+    # Most candidates can be rejected geometrically. Render once on demand,
+    # keeping only the native pixmap while searching this page.
+    pix = None
+
+    def pixels():
+        nonlocal pix
+        if pix is None:
+            pix = raster(page, 3)
+        return pix
+
+    return pixels
 
 
 def protected_boxes(page):
@@ -65,17 +73,21 @@ def protected_boxes(page):
 def blank(page, image, box, occupied):
     if not page.rect.contains(box) or any(box.intersects(other) for other in occupied):
         return False
-    sx, sy = image.width / page.rect.width, image.height / page.rect.height
-    crop = image.crop(
-        (
-            int(box.x0 * sx),
-            int(box.y0 * sy),
-            int(box.x1 * sx + 0.99),
-            int(box.y1 * sy + 0.99),
-        )
+    pix = image()
+    sx, sy = pix.width / page.rect.width, pix.height / page.rect.height
+    left, top = int(box.x0 * sx), int(box.y0 * sy)
+    right, bottom = int(box.x1 * sx + 0.99), int(box.y1 * sy + 0.99)
+    if right <= left or bottom <= top:
+        return False
+    # samples_mv borrows the pixmap. Copy only the RGB rows inside the
+    # candidate, preserving the original full-resolution colour thresholds.
+    samples = pix.samples_mv
+    data = b"".join(
+        samples[y * pix.stride + left * 3 : y * pix.stride + right * 3]
+        for y in range(top, bottom)
     )
-    # Allow light paper grain on scans, reject printed lines and coloured ink.
-    return all(lo >= 205 and hi - lo <= 32 for lo, hi in crop.getextrema())
+    with Image.frombytes("RGB", (right - left, bottom - top), data) as crop:
+        return all(lo >= 205 and hi - lo <= 32 for lo, hi in crop.getextrema())
 
 
 def description(label):

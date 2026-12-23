@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+from pdf_runtime import pdf_operation
 from typing import Dict, Any, List, Tuple, Optional
 import base64
 import json
@@ -446,6 +448,7 @@ def call_llm_for_image_visual(image_bytes: bytes, filename: str, mime_type: str 
         "output_text": output_text,
     }
 
+@pdf_operation()
 def pdf_to_png_pages(pdf_bytes: bytes, dpi: int = 200) -> List[bytes]:
     """Render each PDF page to PNG bytes (no alpha channel)."""
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")
@@ -454,6 +457,7 @@ def pdf_to_png_pages(pdf_bytes: bytes, dpi: int = 200) -> List[bytes]:
         for page in doc:
             pix = page.get_pixmap(dpi=dpi, alpha=False)
             images.append(pix.tobytes("png"))
+            del pix
         return images
     finally:
         doc.close()

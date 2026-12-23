@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pdf_runtime import pdf_operation
+
 import json
 import os
 import re
@@ -636,6 +638,7 @@ def _ensure_space(doc: fitz.Document, page: fitz.Page, y: float, required: float
     return page, 44.0
 
 
+@pdf_operation()
 def _generate_processing_pdf(order: Dict[str, Any], rows: Sequence[Dict[str, Any]], batch_id: int, path: Path) -> None:
     doc, page, y = _new_pdf("Processing Sheet")
     order_number = _primary_order_number(order)
@@ -665,6 +668,7 @@ def _generate_processing_pdf(order: Dict[str, Any], rows: Sequence[Dict[str, Any
     doc.close()
 
 
+@pdf_operation()
 def _generate_labels_pdf(order: Dict[str, Any], rows: Sequence[Dict[str, Any]], batch_id: int, path: Path) -> None:
     doc, page, y = _new_pdf("Production Labels")
     order_number = _primary_order_number(order)

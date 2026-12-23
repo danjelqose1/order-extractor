@@ -1,5 +1,7 @@
 """Read-only Mother Sheet printout used exclusively by Manual Orders' Print action."""
 
+
+from pdf_runtime import pdf_operation
 from collections import OrderedDict
 from datetime import date
 from decimal import Decimal
@@ -92,7 +94,11 @@ def build_manual_mother_sheet_pdf(order, layout="a4_portrait"):
         return _build_single_copy(order, groups)
     if layout not in {"a4_portrait_2up", "a4_landscape_2up"}:
         raise ValueError("Unsupported Mother Sheet print layout.")
-    portrait = layout == "a4_portrait_2up"
+    return _render_two_copies(order, groups, layout == "a4_portrait_2up")
+
+
+@pdf_operation()
+def _render_two_copies(order, groups, portrait):
     width, height = A4 if portrait else landscape(A4)
     column_width = width / 2
     copy_size = (column_width, height)

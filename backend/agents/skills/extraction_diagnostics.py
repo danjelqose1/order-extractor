@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+try:
+    from pdf_runtime import pdf_operation
+except ModuleNotFoundError:  # Package-only diagnostic tools
+    from backend.pdf_runtime import pdf_operation
+
 import base64
 import os
 import re
@@ -71,9 +76,11 @@ def _extract_pdf_text_lines(pdf_bytes: bytes) -> List[Dict[str, Any]]:
 
     lines: List[Dict[str, Any]] = []
     try:
-        with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+        with pdf_operation(), fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
             for page_index, page in enumerate(doc, start=1):
-                page_dict = page.get_text("dict") or {}
+                page_dict = page.get_text(
+                    "dict", flags=fitz.TEXTFLAGS_DICT & ~fitz.TEXT_PRESERVE_IMAGES
+                ) or {}
                 for block in page_dict.get("blocks") or []:
                     for line in block.get("lines") or []:
                         spans = line.get("spans") or []
@@ -197,7 +204,7 @@ def extract_pdf_text_for_row_location(pdf_bytes: bytes, row_location: Dict[str, 
     except Exception:
         return ""
     try:
-        with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+        with pdf_operation(), fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
             if page_number > len(doc):
                 return ""
             page = doc[page_number - 1]
@@ -688,7 +695,7 @@ def _pdf_page_count(pdf_bytes: bytes) -> int:
     except Exception:
         return 0
     try:
-        with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+        with pdf_operation(), fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
             return len(doc)
     except Exception:
         return 0
@@ -702,7 +709,7 @@ def _extract_pdf_page_texts(pdf_bytes: bytes) -> List[str]:
     except Exception:
         return []
     try:
-        with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+        with pdf_operation(), fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
             return [str(page.get_text("text") or "").strip() for page in doc]
     except Exception:
         return []
@@ -880,12 +887,13 @@ def _render_pdf_pages_to_png(pdf_bytes: bytes, pages: Sequence[int], dpi: int = 
         return []
     rendered: List[Dict[str, Any]] = []
     try:
-        with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+        with pdf_operation(), fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
             for page_number in pages:
                 if page_number < 1 or page_number > len(doc):
                     continue
                 pix = doc[page_number - 1].get_pixmap(dpi=dpi, alpha=False)
                 rendered.append({"page": int(page_number), "png_bytes": pix.tobytes("png")})
+                del pix
     except Exception:
         return []
     return rendered

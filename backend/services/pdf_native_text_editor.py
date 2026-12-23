@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pdf_runtime import pdf_operation
+
 from dataclasses import dataclass
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -277,6 +279,7 @@ def _insert_replacement_text(page: fitz.Page, rect: fitz.Rect, replacement_text:
         )
 
 
+@pdf_operation()
 def native_text_replace(
     pdf_bytes: bytes,
     *,

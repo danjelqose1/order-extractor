@@ -1,6 +1,8 @@
 """Presentation-only production sheets from the exact prepared Processing export."""
 from __future__ import annotations
 
+from pdf_runtime import pdf_operation
+
 import base64
 import hashlib
 import json
@@ -522,6 +524,7 @@ def _fitting_margins(source, settings, pages):
     return options
 
 
+@pdf_operation()
 def _preview_images(preview):
     import fitz
     images = []
@@ -532,6 +535,7 @@ def _preview_images(preview):
             scale = min(1.65, 1400 / max(page.rect.width, page.rect.height))
             pixmap = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
             images.append("data:image/jpeg;base64," + base64.b64encode(pixmap.tobytes("jpeg")).decode())
+            del pixmap
     return images
 
 

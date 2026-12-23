@@ -345,7 +345,11 @@ def test_automatic_keli_print_ready(platform, monkeypatch):
     assert auto["places"] == [dict(page=1, x=52, y=347, size=18)]
     assert auto["result"]["labels"] == ["7.15 × 5800 = 41470"]
     token = auto["result"]["id"]
-    assert c.post(url + "/generate").json()["result"]["id"] == token
+    with monkeypatch.context() as patch:
+        patch.setattr(smart_pdf, "suggest", lambda *args: pytest.fail("cached layout rendered again"))
+        reused = c.post(url + "/generate").json()
+    assert reused["result"]["id"] == token
+    assert reused["pages"] == auto["pages"]
     assert len(seen) == 1
     assert c.post(url + "/save/" + token).is_success
     pdf = fitz.open(stream=c.get(url + "/file/" + token).content, filetype="pdf")
@@ -737,3 +741,76 @@ def test_extra_catalog_combinations(platform, monkeypatch, tmp_path):
         "8400",
         None,
     ]
+
+
+def test_pdf_cleanup_and_lazy_background(platform, monkeypatch):
+    import smart_pdf
+    from fastapi import HTTPException
+
+    calls = []
+    shrink = fitz.TOOLS.store_shrink
+
+    def record(percent):
+        calls.append(percent)
+        return shrink(percent)
+
+    monkeypatch.setattr(fitz.TOOLS, "store_shrink", staticmethod(record))
+    data = fixture_pdf([[WARM]], scan=True)
+    with smart_pdf.document(data) as doc:
+        page = doc[0]
+        pixels = smart_pdf.background(page)
+        box = fitz.Rect(60, 80, 200, 100)
+        with monkeypatch.context() as patch:
+            patch.setattr(smart_pdf, "raster", lambda *args: pytest.fail("unexpected render"))
+            assert not smart_pdf.blank(page, pixels, box, [box])
+        assert not smart_pdf.blank(page, pixels, box, [])
+        assert smart_pdf.blank(page, pixels, fitz.Rect(60, 700, 200, 720), [])
+    with pytest.raises(HTTPException):
+        with smart_pdf.document(b"invalid"):
+            pytest.fail("invalid PDF accepted")
+    assert calls == [100, 100]
+
+
+def test_mixed_pdf_jobs(platform, monkeypatch):
+    from threading import Barrier
+
+    import llm
+    import smart_pdf
+    from production_sheets import SheetRequest, SheetSource, render_sheet, _preview_images
+    from smart_invoice_qa_server import seed_reference
+
+    client, db = platform
+    for _ in range(5):
+        seed_reference(db)
+    data = fixture_pdf([[WARM]], scan=True)
+    source = SheetSource(
+        text="Mother Sheet – R-26-0883\n4 FLOAT\n1 – 380 × 2250 × 2",
+        glass_headers=["4 FLOAT"], order_headers=[], row_count=1, piece_count=2,
+    )
+    start = Barrier(21, timeout=30)
+    # No external requests. All five vision waits must overlap without
+    # holding the native lock, otherwise the barrier will time out.
+    vision_ready = Barrier(5, timeout=20)
+
+    def vision(*args):
+        vision_ready.wait()
+        return []
+
+    monkeypatch.setattr(smart_pdf, "vision", vision)
+
+    def run(i):
+        start.wait()
+        if i < 5:
+            result = client.post(f"/orders/{i+1}/smart-pdf/generate").json()
+            assert result["result"]["labels"] == ["7.15 × 5800 = 41470"]
+        elif i < 15:
+            assert llm.pdf_to_png_pages(data)[0].startswith(b"\x89PNG")
+        elif i < 18:
+            sheet = render_sheet(SheetRequest(source=source))
+            assert _preview_images(sheet)[0].startswith("data:image/jpeg;base64,")
+        else:
+            assert len(client.get("/orders?year=all").json()["items"]) == 5
+
+    with ThreadPoolExecutor(21) as pool:
+        list(pool.map(run, range(21)))
+    assert not vision_ready.broken

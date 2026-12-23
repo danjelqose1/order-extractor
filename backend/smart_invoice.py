@@ -290,13 +290,14 @@ def router(db, detail, load_catalog):
             customer = visual_issuer(data, identify) or customer
         ref = ", ".join(order["order_numbers"])
         source_groups = [{k: v for k, v in g.items() if k != "anchor"} for g in groups]
-        stamp = hashlib.sha256(
-            data
-            + json.dumps(
+        digest = hashlib.sha256(data)
+        digest.update(
+            json.dumps(
                 [order_id, customer, ref, source_groups, warnings, order["updated_at"]],
                 sort_keys=True,
             ).encode()
-        ).hexdigest()
+        )
+        stamp = digest.hexdigest()
         if version is not None and version != stamp:
             raise HTTPException(409, "Order changed. Reopen pricing.")
         return data, dict(
@@ -363,11 +364,13 @@ def router(db, detail, load_catalog):
         group["component_prices"] = [display(n) for n in amounts]
         return key, None, display(sum(amounts))
 
-    def prepare_info(data, info):
+    def suggest_places(data, info):
         with smart_pdf.document(data) as doc:
             info["pages"], info["places"] = smart_pdf.suggest(
                 doc, info["groups"], normalize
             )
+
+    def prepare_rates(info):
         customer = info["customer"]
         catalog = load_catalog()
         with db.read_session() as session:
@@ -390,11 +393,13 @@ def router(db, detail, load_catalog):
                         g["remember_new"] = True
                     if rate:
                         g["rates"][scope] = rate
-        return info
 
     @api.get("")
     def prepare(order_id: int):
-        return prepare_info(*source(order_id))
+        data, info = source(order_id)
+        suggest_places(data, info)
+        prepare_rates(info)
+        return info
 
     @api.post("/generate")
     def generate(order_id: int, prefer_saved: bool = False):
@@ -411,7 +416,7 @@ def router(db, detail, load_catalog):
                 ).first()
                 if latest and json.loads(latest.snapshot)["version"] == info["version"]:
                     return {"saved_id": latest.id}
-        prepare_info(data, info)
+        prepare_rates(info)
         entries = []
         for group in info["groups"]:
             rates = group["rates"]
@@ -443,13 +448,15 @@ def router(db, detail, load_catalog):
                     snap.get("layout_version") == LAYOUT_VERSION
                     and snap.get("model") == smart_pdf.MODEL
                     and snap.get("ai_checked")
+                    and snap.get("pages")
                     and snap["version"] == info["version"]
                     and snap["groups"] == info["groups"]
                 ):
-                    for field in ("summary", "places", "ai_placed", "missing"):
+                    for field in ("pages", "summary", "places", "ai_placed", "missing"):
                         info[field] = snap[field]
                     info["result"] = dict(id=row.id, **snap["quote"])
                     return info
+        suggest_places(data, info)
         info["layout_version"] = LAYOUT_VERSION
         info["model"] = smart_pdf.MODEL
         smart_pdf.automatic_layout(data, info, quote["labels"], normalize)
